@@ -73,7 +73,7 @@ export function PolicyDashboard() {
   // Helper to get condition value display
   const getConditionDisplay = (rule: Rule, param: string): string => {
     const condition = rule.conditions.find(c => c.parameter === param)
-    if (!condition) return '—'
+    if (!condition) return 'Any'
     
     // Handle 'any' value for all condition types
     if (condition.value === 'any') return 'Any'
@@ -113,7 +113,7 @@ export function PolicyDashboard() {
     if (group && rule.approvalThreshold) {
       return `${rule.approvalThreshold} of ${group.name}`
     }
-    return '—'
+    return 'Not configured'
   }
 
   // Helper to format a condition for display
@@ -213,8 +213,8 @@ export function PolicyDashboard() {
       const oldCond = oldConditions.find(c => c.parameter === param)
       const newCond = newConditions.find(c => c.parameter === param)
       
-      const oldVal = oldCond ? formatCondition(oldCond) : '—'
-      const newVal = newCond ? formatCondition(newCond) : '—'
+      const oldVal = oldCond ? formatCondition(oldCond) : 'Any'
+      const newVal = newCond ? formatCondition(newCond) : 'Any'
       
       if (oldVal !== newVal) {
         changes.push({ field: getParamLabel(param), oldValue: oldVal, newValue: newVal })
@@ -675,6 +675,21 @@ export function PolicyDashboard() {
                       </div>
                     )}
 
+                    {/* Audit Timeline */}
+                    <div className="border-t pt-4">
+                      <div className="text-xs text-gray-500 uppercase tracking-wide mb-2">Audit Timeline</div>
+                      <div className="grid grid-cols-2 gap-4 text-sm">
+                        <div>
+                          <span className="text-gray-500">Proposed:</span>
+                          <p className="font-medium">{request.createdAt.toLocaleString()}</p>
+                        </div>
+                        <div>
+                          <span className="text-gray-500">Resolved:</span>
+                          <p className="font-medium">{request.resolvedAt?.toLocaleString() || 'Pending'}</p>
+                        </div>
+                      </div>
+                    </div>
+
                     {/* Approval Progress */}
                     <div className="border-t pt-4">
                       <div className="flex items-center gap-2 mb-2">
@@ -685,9 +700,11 @@ export function PolicyDashboard() {
                         </span>
                       </div>
                       
-                      <p className="text-sm text-gray-500">
-                        Awaiting approval from Finance Team members.
-                      </p>
+                      {request.status === 'pending' && (
+                        <p className="text-sm text-gray-500">
+                          Awaiting approval from Finance Team members.
+                        </p>
+                      )}
 
                       {/* Existing approvals */}
                       {request.approvals.length > 0 && (

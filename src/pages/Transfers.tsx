@@ -10,28 +10,38 @@ import { evaluateTransfer } from '@/utils/policyEngine'
 import type { AssetType, DestinationType, TransferStatus } from '@/types'
 
 export function Transfers() {
-  const { currentVault, currentUser, transfers, getUserById, getVaultById, allVaults, createTransfer, getPendingTransfers, approveTransfer, policies } = useApp()
+  const { currentVault, currentUser, transfers, getUserById, getVaultById, allVaults, createTransfer, getPendingTransfers, approveTransfer, policies, externalAddresses } = useApp()
   const [showNewTransfer, setShowNewTransfer] = useState(false)
-  const [activeTab, setActiveTab] = useState<'history' | 'approvals'>('history')
-  const [approvalFilter, setApprovalFilter] = useState<'pending' | 'approved' | 'rejected'>('pending')
+  const [activeTab, setActiveTab] = useState<'history' | 'audit'>('history')
+  const [auditFilter, setAuditFilter] = useState<'all' | 'auto-approved' | 'auto-denied' | 'pending' | 'approved' | 'rejected'>('all')
 
   // Filter transfers for current vault
   const vaultTransfers = transfers.filter(t => t.sourceVaultId === currentVault.id)
   const pendingTransfers = getPendingTransfers()
   
-  // Filter transfers by approval status for the Approvals tab
-  const getFilteredApprovals = () => {
-    const escalatedTransfers = vaultTransfers.filter(t => 
-      t.status === 'pending_approval' || t.status === 'approved' || t.status === 'rejected'
-    )
-    switch (approvalFilter) {
-      case 'pending': return escalatedTransfers.filter(t => t.status === 'pending_approval')
-      case 'approved': return escalatedTransfers.filter(t => t.status === 'approved')
-      case 'rejected': return escalatedTransfers.filter(t => t.status === 'rejected')
+  // Filter transfers by status for the Transaction Audit tab
+  const getFilteredAudit = () => {
+    switch (auditFilter) {
+      case 'all': return vaultTransfers
+      case 'auto-approved': return vaultTransfers.filter(t => t.status === 'allowed')
+      case 'auto-denied': return vaultTransfers.filter(t => t.status === 'denied')
+      case 'pending': return vaultTransfers.filter(t => t.status === 'pending_approval')
+      case 'approved': return vaultTransfers.filter(t => t.status === 'approved')
+      case 'rejected': return vaultTransfers.filter(t => t.status === 'rejected')
     }
   }
-  const filteredApprovals = getFilteredApprovals()
+  const filteredAudit = getFilteredAudit()
   const pendingApprovalsCount = vaultTransfers.filter(t => t.status === 'pending_approval').length
+  
+  // Count for each status
+  const statusCounts = {
+    all: vaultTransfers.length,
+    autoApproved: vaultTransfers.filter(t => t.status === 'allowed').length,
+    autoDenied: vaultTransfers.filter(t => t.status === 'denied').length,
+    pending: vaultTransfers.filter(t => t.status === 'pending_approval').length,
+    approved: vaultTransfers.filter(t => t.status === 'approved').length,
+    rejected: vaultTransfers.filter(t => t.status === 'rejected').length,
+  }
 
   // Approval helpers
   const canApprove = (transfer: typeof pendingTransfers[0]) => {
@@ -59,12 +69,14 @@ export function Transfers() {
 
   const getStatusBadge = (status: string) => {
     switch (status) {
-      case 'approved':
       case 'allowed':
-        return <Badge className="bg-green-100 text-green-700">Approved</Badge>
-      case 'rejected':
+        return <Badge className="bg-green-100 text-green-700">⚡ Auto-Approved</Badge>
+      case 'approved':
+        return <Badge className="bg-green-100 text-green-700">✓ Approved</Badge>
       case 'denied':
-        return <Badge className="bg-red-100 text-red-700">Rejected</Badge>
+        return <Badge className="bg-red-100 text-red-700">⚡ Auto-Denied</Badge>
+      case 'rejected':
+        return <Badge className="bg-red-100 text-red-700">✗ Rejected</Badge>
       case 'pending':
       case 'pending_approval':
         return <Badge className="bg-yellow-100 text-yellow-700">Pending</Badge>
@@ -100,23 +112,37 @@ export function Transfers() {
   // New Transfer form state
   const [asset, setAsset] = useState<AssetType>('BTC')
   const [amount, setAmount] = useState('')
-  const [destinationType, setDestinationType] = useState<DestinationType>('internal')
-  const [destinationVaultId, setDestinationVaultId] = useState('')
-  const [destinationAddress, setDestinationAddress] = useState('')
+  const [destinationId, setDestinationId] = useState('') // vault ID or external address ID
 
   const otherVaults = allVaults.filter(v => v.id !== currentVault.id)
+  
+  // Determine destination type from selection
+  const isInternalDestination = otherVaults.some(v => v.id === destinationId)
+  const selectedExternalAddr = externalAddresses.find(a => a.id === destinationId)
 
   const handleCreateTransfer = () => {
     if (!amount || Number(amount) <= 0) return
-    if (destinationType === 'internal' && !destinationVaultId) return
-    if (destinationType === 'external' && !destinationAddress) return
+    if (!destinationId) return
+
+    // Determine destination type and values based on selection
+    let destinationType: DestinationType = 'external'
+    let destinationVaultId: string | undefined
+    let destinationAddress: string | undefined
+    
+    if (isInternalDestination) {
+      destinationType = 'internal'
+      destinationVaultId = destinationId
+    } else if (selectedExternalAddr) {
+      destinationType = 'external'
+      destinationAddress = selectedExternalAddr.address
+    }
 
     // Build transfer object for evaluation
     const transferData = {
       sourceVaultId: currentVault.id,
       destinationType,
-      destinationVaultId: destinationType === 'internal' ? destinationVaultId : undefined,
-      destinationAddress: destinationType === 'external' ? destinationAddress : undefined,
+      destinationVaultId,
+      destinationAddress,
       amount: Number(amount),
       asset,
       initiatorId: currentUser.id,
@@ -124,7 +150,7 @@ export function Transfers() {
 
     // Evaluate transfer against policy rules
     const activePolicy = policies.find(p => p.vaultId === currentVault.id && p.isActive)
-    const result = evaluateTransfer(transferData, activePolicy || null)
+    const result = evaluateTransfer(transferData, activePolicy || null, externalAddresses)
 
     // Map evaluation result to transfer status
     let status: TransferStatus
@@ -146,8 +172,7 @@ export function Transfers() {
     // Reset form
     setShowNewTransfer(false)
     setAmount('')
-    setDestinationVaultId('')
-    setDestinationAddress('')
+    setDestinationId('')
   }
 
   return (
@@ -182,14 +207,14 @@ export function Transfers() {
           Transfer History
         </button>
         <button
-          onClick={() => setActiveTab('approvals')}
+          onClick={() => setActiveTab('audit')}
           className={`px-4 py-2 text-sm font-medium border-b-2 transition-colors flex items-center gap-2 ${
-            activeTab === 'approvals'
+            activeTab === 'audit'
               ? 'border-blue-600 text-blue-600'
               : 'border-transparent text-gray-500 hover:text-gray-700'
           }`}
         >
-          Approvals
+          Transaction Audit
           {pendingApprovalsCount > 0 && (
             <span className="bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full">
               {pendingApprovalsCount}
@@ -264,109 +289,168 @@ export function Transfers() {
         )}
       </div>
       ) : (
-        /* Transfer Approvals Section */
+        /* Transaction Audit Section */
         <div className="space-y-4">
-          {/* Sub-filter buttons */}
-          <div className="flex items-center gap-2">
+          {/* Filter buttons */}
+          <div className="flex items-center gap-2 flex-wrap">
             <button
-              onClick={() => setApprovalFilter('pending')}
+              onClick={() => setAuditFilter('all')}
               className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${
-                approvalFilter === 'pending'
+                auditFilter === 'all'
+                  ? 'bg-blue-100 text-blue-700 border border-blue-300'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              }`}
+            >
+              All
+              {statusCounts.all > 0 && (
+                <span className="ml-1.5 bg-blue-500 text-white text-xs px-1.5 py-0.5 rounded-full">
+                  {statusCounts.all}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setAuditFilter('auto-approved')}
+              className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${
+                auditFilter === 'auto-approved'
+                  ? 'bg-green-100 text-green-700 border border-green-300'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              }`}
+            >
+              ⚡ Auto-Approved
+              {statusCounts.autoApproved > 0 && (
+                <span className="ml-1.5 bg-green-500 text-white text-xs px-1.5 py-0.5 rounded-full">
+                  {statusCounts.autoApproved}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setAuditFilter('auto-denied')}
+              className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${
+                auditFilter === 'auto-denied'
+                  ? 'bg-red-100 text-red-700 border border-red-300'
+                  : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+              }`}
+            >
+              ⚡ Auto-Denied
+              {statusCounts.autoDenied > 0 && (
+                <span className="ml-1.5 bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full">
+                  {statusCounts.autoDenied}
+                </span>
+              )}
+            </button>
+            <button
+              onClick={() => setAuditFilter('pending')}
+              className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${
+                auditFilter === 'pending'
                   ? 'bg-yellow-100 text-yellow-700 border border-yellow-300'
                   : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
               }`}
             >
               Pending
-              {vaultTransfers.filter(t => t.status === 'pending_approval').length > 0 && (
+              {statusCounts.pending > 0 && (
                 <span className="ml-1.5 bg-yellow-500 text-white text-xs px-1.5 py-0.5 rounded-full">
-                  {vaultTransfers.filter(t => t.status === 'pending_approval').length}
+                  {statusCounts.pending}
                 </span>
               )}
             </button>
             <button
-              onClick={() => setApprovalFilter('approved')}
+              onClick={() => setAuditFilter('approved')}
               className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${
-                approvalFilter === 'approved'
+                auditFilter === 'approved'
                   ? 'bg-green-100 text-green-700 border border-green-300'
                   : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
               }`}
             >
-              Approved
-              {vaultTransfers.filter(t => t.status === 'approved').length > 0 && (
+              ✓ Approved
+              {statusCounts.approved > 0 && (
                 <span className="ml-1.5 bg-green-500 text-white text-xs px-1.5 py-0.5 rounded-full">
-                  {vaultTransfers.filter(t => t.status === 'approved').length}
+                  {statusCounts.approved}
                 </span>
               )}
             </button>
             <button
-              onClick={() => setApprovalFilter('rejected')}
+              onClick={() => setAuditFilter('rejected')}
               className={`px-3 py-1.5 text-sm font-medium rounded-lg transition-colors ${
-                approvalFilter === 'rejected'
+                auditFilter === 'rejected'
                   ? 'bg-red-100 text-red-700 border border-red-300'
                   : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
               }`}
             >
-              Rejected
-              {vaultTransfers.filter(t => t.status === 'rejected').length > 0 && (
+              ✗ Rejected
+              {statusCounts.rejected > 0 && (
                 <span className="ml-1.5 bg-red-500 text-white text-xs px-1.5 py-0.5 rounded-full">
-                  {vaultTransfers.filter(t => t.status === 'rejected').length}
+                  {statusCounts.rejected}
                 </span>
               )}
             </button>
           </div>
 
-          {filteredApprovals.length === 0 ? (
+          {filteredAudit.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 bg-white border rounded-lg">
               <div className="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-4">
                 <CheckCircle2 className="w-8 h-8 text-gray-400" />
               </div>
-              <h2 className="text-xl font-semibold mb-2">
-                {approvalFilter === 'pending' && 'No Pending Approvals'}
-                {approvalFilter === 'approved' && 'No Approved Transfers'}
-                {approvalFilter === 'rejected' && 'No Rejected Transfers'}
-              </h2>
+              <h2 className="text-xl font-semibold mb-2">No Transactions</h2>
               <p className="text-gray-500 text-center max-w-md">
-                {approvalFilter === 'pending' && 'All caught up! There are no transfers waiting for approval.'}
-                {approvalFilter === 'approved' && 'No transfers have been approved yet.'}
-                {approvalFilter === 'rejected' && 'No transfers have been rejected.'}
+                {auditFilter === 'all' && 'No transactions have been made yet.'}
+                {auditFilter === 'auto-approved' && 'No auto-approved transactions.'}
+                {auditFilter === 'auto-denied' && 'No auto-denied transactions.'}
+                {auditFilter === 'pending' && 'No pending approvals.'}
+                {auditFilter === 'approved' && 'No manually approved transactions.'}
+                {auditFilter === 'rejected' && 'No rejected transactions.'}
               </p>
             </div>
           ) : (
-            filteredApprovals.map(transfer => {
+            filteredAudit.map((transfer) => {
               const initiator = getUserById(transfer.initiatorId)
               const sourceVault = getVaultById(transfer.sourceVaultId)
               const destVault = transfer.destinationVaultId ? getVaultById(transfer.destinationVaultId) : null
               const asset = assetInfo[transfer.asset]
-              const approvedCount = transfer.approvals.filter(a => a.decision === 'approved').length
-              const userApproval = transfer.approvals.find(a => a.userId === currentUser.id)
+              const approvedCount = transfer.approvals.filter((a: { decision: string }) => a.decision === 'approved').length
+              const userApproval = transfer.approvals.find((a: { userId: string }) => a.userId === currentUser.id)
+              const isAutoDecision = transfer.status === 'allowed' || transfer.status === 'denied'
+              const isPending = transfer.status === 'pending_approval'
 
-              const iconBg = transfer.status === 'approved' ? 'bg-green-100' : transfer.status === 'rejected' ? 'bg-red-100' : 'bg-yellow-100'
-              const iconColor = transfer.status === 'approved' ? 'text-green-600' : transfer.status === 'rejected' ? 'text-red-600' : 'text-yellow-600'
-              const StatusIcon = transfer.status === 'approved' ? CheckCircle : transfer.status === 'rejected' ? XCircle : AlertTriangle
-              const statusBadge = transfer.status === 'approved' 
-                ? <Badge className="bg-green-100 text-green-700 gap-1"><Check className="w-3 h-3" />Approved</Badge>
-                : transfer.status === 'rejected'
-                ? <Badge className="bg-red-100 text-red-700 gap-1"><X className="w-3 h-3" />Rejected</Badge>
-                : <Badge className="bg-yellow-100 text-yellow-700 gap-1"><Clock className="w-3 h-3" />Pending</Badge>
+              // Status styling
+              const getStatusStyle = () => {
+                switch (transfer.status) {
+                  case 'allowed':
+                    return { bg: 'bg-green-100', color: 'text-green-600', icon: CheckCircle, label: '⚡ Auto-Approved' }
+                  case 'denied':
+                    return { bg: 'bg-red-100', color: 'text-red-600', icon: XCircle, label: '⚡ Auto-Denied' }
+                  case 'pending_approval':
+                    return { bg: 'bg-yellow-100', color: 'text-yellow-600', icon: AlertTriangle, label: 'Pending Approval' }
+                  case 'approved':
+                    return { bg: 'bg-green-100', color: 'text-green-600', icon: CheckCircle, label: '✓ Approved' }
+                  case 'rejected':
+                    return { bg: 'bg-red-100', color: 'text-red-600', icon: XCircle, label: '✗ Rejected' }
+                  default:
+                    return { bg: 'bg-gray-100', color: 'text-gray-600', icon: Clock, label: transfer.status }
+                }
+              }
+              const statusStyle = getStatusStyle()
+              const StatusIcon = statusStyle.icon
 
               return (
                 <Card key={transfer.id}>
                   <CardHeader className="pb-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
-                        <div className={`w-10 h-10 ${iconBg} rounded-full flex items-center justify-center`}>
-                          <StatusIcon className={`w-5 h-5 ${iconColor}`} />
+                        <div className={`w-10 h-10 ${statusStyle.bg} rounded-full flex items-center justify-center`}>
+                          <StatusIcon className={`w-5 h-5 ${statusStyle.color}`} />
                         </div>
                         <div>
                           <CardTitle className="text-lg">
                             {asset.icon} {formatAmountUSD(transfer.amount)} {transfer.asset}
                           </CardTitle>
                           <CardDescription>
-                            Initiated by <strong>{initiator?.name || 'Unknown'}</strong>
+                            Initiated by <strong>{initiator?.name || 'Unknown'}</strong> • {transfer.createdAt.toLocaleDateString()}
                           </CardDescription>
                         </div>
                       </div>
-                      {statusBadge}
+                      <Badge className={`${statusStyle.bg} ${statusStyle.color} gap-1`}>
+                        {statusStyle.label}
+                      </Badge>
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-4">
@@ -390,82 +474,107 @@ export function Transfers() {
                         <p className="font-medium">{getRuleName(transfer.matchedRuleId)}</p>
                       </div>
                       <div>
-                        <span className="text-gray-500">Required:</span>
-                        <p className="font-medium">{transfer.requiredApprovals} approvals</p>
+                        <span className="text-gray-500">Decision Type:</span>
+                        <p className="font-medium">{isAutoDecision ? 'Automatic' : 'Manual Review'}</p>
                       </div>
                     </div>
 
-                    {/* Approval Progress */}
+                    {/* Audit Timeline */}
                     <div className="border-t pt-4">
-                      <div className="flex items-center justify-between mb-2">
-                        <span className="text-sm font-medium">Approval Progress</span>
-                        <span className="text-sm text-gray-500">
-                          {approvedCount} of {transfer.requiredApprovals} required
-                        </span>
-                      </div>
-                      <div className="w-full bg-gray-200 rounded-full h-2 mb-3">
-                        <div 
-                          className="bg-green-500 h-2 rounded-full transition-all"
-                          style={{ width: `${(approvedCount / (transfer.requiredApprovals || 1)) * 100}%` }}
-                        />
-                      </div>
-                      
-                      {/* Approvers */}
-                      <div className="flex flex-wrap gap-2">
-                        {transfer.approvals.map(approval => {
-                          const approver = getUserById(approval.userId)
-                          return (
-                            <Badge 
-                              key={approval.userId} 
-                              className={`gap-1 ${approval.decision === 'approved' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}
-                            >
-                              {approval.decision === 'approved' ? (
-                                <Check className="w-3 h-3" />
-                              ) : (
-                                <X className="w-3 h-3" />
-                              )}
-                              {approver?.name || 'Unknown'}
-                            </Badge>
-                          )
-                        })}
+                      <span className="text-sm font-medium text-gray-700 mb-2 block">Audit Timeline</span>
+                      <div className="grid grid-cols-3 gap-4 text-sm">
+                        <div>
+                          <span className="text-gray-500">Created:</span>
+                          <p className="font-medium">{transfer.createdAt.toLocaleString()}</p>
+                        </div>
+                        <div>
+                          <span className="text-gray-500">Evaluated:</span>
+                          <p className="font-medium">{transfer.evaluatedAt?.toLocaleString() || '—'}</p>
+                        </div>
+                        <div>
+                          <span className="text-gray-500">Completed:</span>
+                          <p className="font-medium">{transfer.completedAt?.toLocaleString() || 'Pending'}</p>
+                        </div>
                       </div>
                     </div>
 
-                    {/* Actions */}
-                    <div className="border-t pt-4 flex items-center justify-between">
-                      {userApproval ? (
-                        <div className="text-sm text-gray-500">
-                          You have already {userApproval.decision} this transfer
+                    {/* Approval Progress - only for escalated transfers */}
+                    {!isAutoDecision && (
+                      <div className="border-t pt-4">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-sm font-medium">Approval Progress</span>
+                          <span className="text-sm text-gray-500">
+                            {approvedCount} of {transfer.requiredApprovals || 0} required
+                          </span>
                         </div>
-                      ) : transfer.initiatorId === currentUser.id ? (
-                        <div className="text-sm text-gray-500">
-                          You cannot approve your own transfer
+                        <div className="w-full bg-gray-200 rounded-full h-2 mb-3">
+                          <div 
+                            className="bg-green-500 h-2 rounded-full transition-all"
+                            style={{ width: `${(approvedCount / (transfer.requiredApprovals || 1)) * 100}%` }}
+                          />
                         </div>
-                      ) : (
-                        <div className="text-sm text-gray-500">
-                          Your decision is required
-                        </div>
-                      )}
-                      
-                      {canApprove(transfer) && (
-                        <div className="flex gap-2">
-                          <Button
-                            variant="outline"
-                            onClick={() => approveTransfer(transfer.id, currentUser.id, 'rejected')}
-                          >
-                            <X className="w-4 h-4 mr-1" />
-                            Reject
-                          </Button>
-                          <Button
-                            className="bg-green-600 hover:bg-green-700 text-white"
-                            onClick={() => approveTransfer(transfer.id, currentUser.id, 'approved')}
-                          >
-                            <Check className="w-4 h-4 mr-1" />
-                            Approve
-                          </Button>
-                        </div>
-                      )}
-                    </div>
+                        
+                        {/* Approvers */}
+                        {transfer.approvals.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {transfer.approvals.map((approval: { userId: string; decision: string }) => {
+                              const approver = getUserById(approval.userId)
+                              return (
+                                <Badge 
+                                  key={approval.userId} 
+                                  className={`gap-1 ${approval.decision === 'approved' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'}`}
+                                >
+                                  {approval.decision === 'approved' ? (
+                                    <Check className="w-3 h-3" />
+                                  ) : (
+                                    <X className="w-3 h-3" />
+                                  )}
+                                  {approver?.name || 'Unknown'}
+                                </Badge>
+                              )
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Actions - only for pending approvals */}
+                    {isPending && (
+                      <div className="border-t pt-4 flex items-center justify-between">
+                        {userApproval ? (
+                          <div className="text-sm text-gray-500">
+                            You have already {userApproval.decision} this transfer
+                          </div>
+                        ) : transfer.initiatorId === currentUser.id ? (
+                          <div className="text-sm text-gray-500">
+                            You cannot approve your own transfer
+                          </div>
+                        ) : (
+                          <div className="text-sm text-gray-500">
+                            Your decision is required
+                          </div>
+                        )}
+                        
+                        {canApprove(transfer) && (
+                          <div className="flex gap-2">
+                            <Button
+                              variant="outline"
+                              onClick={() => approveTransfer(transfer.id, currentUser.id, 'rejected')}
+                            >
+                              <X className="w-4 h-4 mr-1" />
+                              Reject
+                            </Button>
+                            <Button
+                              className="bg-green-600 hover:bg-green-700 text-white"
+                              onClick={() => approveTransfer(transfer.id, currentUser.id, 'approved')}
+                            >
+                              <Check className="w-4 h-4 mr-1" />
+                              Approve
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </CardContent>
                 </Card>
               )
@@ -531,45 +640,32 @@ export function Transfers() {
                 />
               </div>
 
-              {/* Destination Type & Destination */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-sm font-medium text-white mb-2 block">Destination Type</label>
-                  <Select value={destinationType} onValueChange={(v) => setDestinationType(v as DestinationType)}>
-                    <SelectTrigger className="w-full bg-[#475569] border-0 text-white">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-[#475569] border-gray-600">
-                      <SelectItem value="internal" className="text-white hover:bg-[#334155]">Internal Wallet</SelectItem>
-                      <SelectItem value="external" className="text-white hover:bg-[#334155]">External Address</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div>
-                  <label className="text-sm font-medium text-white mb-2 block">Destination</label>
-                  {destinationType === 'internal' ? (
-                    <Select value={destinationVaultId} onValueChange={setDestinationVaultId}>
-                      <SelectTrigger className="w-full bg-[#475569] border-0 text-white">
-                        <SelectValue placeholder="Select wallet" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-[#475569] border-gray-600">
-                        {otherVaults.map(vault => (
-                          <SelectItem key={vault.id} value={vault.id} className="text-white hover:bg-[#334155]">
-                            {vault.name}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  ) : (
-                    <input
-                      type="text"
-                      value={destinationAddress}
-                      onChange={(e) => setDestinationAddress(e.target.value)}
-                      placeholder="0x..."
-                      className="w-full bg-[#334155] border-0 rounded-lg px-4 py-3 text-white placeholder-gray-400 focus:ring-2 focus:ring-blue-500 focus:outline-none"
-                    />
-                  )}
-                </div>
+              {/* Destination */}
+              <div>
+                <label className="text-sm font-medium text-white mb-2 block">Destination</label>
+                <Select value={destinationId} onValueChange={setDestinationId}>
+                  <SelectTrigger className="w-full bg-[#475569] border-0 text-white">
+                    <SelectValue placeholder="Select destination" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[#475569] border-gray-600">
+                    <div className="px-2 py-1.5 text-xs text-gray-400 font-medium">Internal Wallets</div>
+                    {otherVaults.map(vault => (
+                      <SelectItem key={vault.id} value={vault.id} className="text-white hover:bg-[#334155]">
+                        🏦 {vault.name}
+                      </SelectItem>
+                    ))}
+                    <div className="px-2 py-1.5 text-xs text-gray-400 font-medium border-t border-gray-600 mt-1 pt-1">External Addresses (Whitelisted)</div>
+                    {externalAddresses.length === 0 ? (
+                      <div className="px-3 py-2 text-sm text-gray-400 italic">No addresses whitelisted</div>
+                    ) : (
+                      externalAddresses.map(addr => (
+                        <SelectItem key={addr.id} value={addr.id} className="text-white hover:bg-[#334155]">
+                          🌐 {addr.label}
+                        </SelectItem>
+                      ))
+                    )}
+                  </SelectContent>
+                </Select>
               </div>
 
               {/* Footer Actions */}
@@ -582,7 +678,7 @@ export function Transfers() {
                 </button>
                 <button
                   onClick={handleCreateTransfer}
-                  disabled={!amount || Number(amount) <= 0 || (destinationType === 'internal' && !destinationVaultId) || (destinationType === 'external' && !destinationAddress)}
+                  disabled={!amount || Number(amount) <= 0 || !destinationId}
                   className="px-6 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   Initiate Transfer

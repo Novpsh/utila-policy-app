@@ -11,31 +11,51 @@ import { users, vaults, userGroups } from '@/data/mockData'
 import type { AssetType, DestinationType, EvaluationResult } from '@/types'
 
 export function TransferSimulator() {
-  const { currentVault, getPoliciesForVault } = useApp()
+  const { currentVault, getPoliciesForVault, externalAddresses } = useApp()
   
   const [initiatorId, setInitiatorId] = useState(users[0].id)
-  const [destinationType, setDestinationType] = useState<DestinationType>('external')
-  const [destinationVaultId, setDestinationVaultId] = useState('')
-  const [destinationAddress, setDestinationAddress] = useState('0x1234...abcd')
+  const [destinationId, setDestinationId] = useState<string>('') // vault ID or external address ID
+  const [customExternalAddress, setCustomExternalAddress] = useState('0x1234...abcd')
+  const [useCustomAddress, setUseCustomAddress] = useState(false)
   const [amount, setAmount] = useState(100000)
   const [asset, setAsset] = useState<AssetType>('BTC')
   const [result, setResult] = useState<EvaluationResult | null>(null)
+  
+  // Determine destination type from selection
+  const isInternalDestination = vaults.some(v => v.id === destinationId)
+  const selectedExternalAddr = externalAddresses.find(a => a.id === destinationId)
 
   const policies = getPoliciesForVault(currentVault.id)
   const activePolicy = policies.find(p => p.isActive)
 
   const runSimulation = () => {
+    // Determine destination type and values based on selection
+    let destinationType: DestinationType = 'external'
+    let destinationVaultId: string | undefined
+    let destinationAddress: string | undefined
+    
+    if (useCustomAddress) {
+      destinationType = 'external'
+      destinationAddress = customExternalAddress
+    } else if (isInternalDestination) {
+      destinationType = 'internal'
+      destinationVaultId = destinationId
+    } else if (selectedExternalAddr) {
+      destinationType = 'external'
+      destinationAddress = selectedExternalAddr.address
+    }
+    
     const transfer = {
       initiatorId,
       sourceVaultId: currentVault.id,
       destinationType,
-      destinationVaultId: destinationType === 'internal' ? destinationVaultId : undefined,
-      destinationAddress: destinationType === 'external' ? destinationAddress : undefined,
+      destinationVaultId,
+      destinationAddress,
       amount,
       asset
     }
     
-    const evalResult = evaluateTransfer(transfer, activePolicy || null)
+    const evalResult = evaluateTransfer(transfer, activePolicy || null, externalAddresses)
     setResult(evalResult)
   }
 
@@ -185,44 +205,48 @@ export function TransferSimulator() {
               </p>
             </div>
 
-            {/* Destination Type */}
+            {/* Destination */}
             <div>
-              <label className="text-sm font-medium mb-2 block">Destination Type</label>
-              <Select value={destinationType} onValueChange={(v) => setDestinationType(v as DestinationType)}>
+              <label className="text-sm font-medium mb-2 block">Destination</label>
+              <Select value={destinationId} onValueChange={(v) => {
+                setDestinationId(v)
+                if (v !== 'custom') setUseCustomAddress(false)
+              }}>
                 <SelectTrigger>
-                  <SelectValue />
+                  <SelectValue placeholder="Select destination" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="internal">Internal (Utila Wallet)</SelectItem>
-                  <SelectItem value="external">External Address</SelectItem>
+                  <div className="px-2 py-1.5 text-xs text-muted-foreground font-medium">Internal Wallets</div>
+                  {vaults.filter(v => v.id !== currentVault.id).map(vault => (
+                    <SelectItem key={vault.id} value={vault.id}>🏦 {vault.name}</SelectItem>
+                  ))}
+                  <div className="px-2 py-1.5 text-xs text-muted-foreground font-medium border-t mt-1 pt-1">External Addresses (Whitelisted)</div>
+                  {externalAddresses.map(addr => (
+                    <SelectItem key={addr.id} value={addr.id}>🌐 {addr.label}</SelectItem>
+                  ))}
+                  <div className="px-2 py-1.5 text-xs text-muted-foreground font-medium border-t mt-1 pt-1">Other</div>
+                  <SelectItem value="custom">✏️ Custom External Address</SelectItem>
                 </SelectContent>
               </Select>
             </div>
 
-            {/* Destination */}
-            <div>
-              <label className="text-sm font-medium mb-2 block">
-                {destinationType === 'internal' ? 'Destination Vault' : 'Destination Address'}
-              </label>
-              {destinationType === 'internal' ? (
-                <Select value={destinationVaultId} onValueChange={setDestinationVaultId}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select vault" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {vaults.filter(v => v.id !== currentVault.id).map(vault => (
-                      <SelectItem key={vault.id} value={vault.id}>{vault.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              ) : (
+            {/* Custom External Address */}
+            {destinationId === 'custom' && (
+              <div>
+                <label className="text-sm font-medium mb-2 block">Custom Address</label>
                 <Input 
-                  value={destinationAddress} 
-                  onChange={(e) => setDestinationAddress(e.target.value)}
+                  value={customExternalAddress} 
+                  onChange={(e) => {
+                    setCustomExternalAddress(e.target.value)
+                    setUseCustomAddress(true)
+                  }}
                   placeholder="0x..."
                 />
-              )}
-            </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  Enter any external blockchain address
+                </p>
+              </div>
+            )}
 
             {/* Amount */}
             <div>

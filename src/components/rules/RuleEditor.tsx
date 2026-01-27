@@ -16,7 +16,6 @@ const parameterOptions: { value: ConditionParameter; label: string }[] = [
   { value: 'initiator', label: 'Initiator' },
   { value: 'sourceWallet', label: 'Source Wallet' },
   { value: 'destination', label: 'Destination' },
-  { value: 'destinationType', label: 'Destination Type' },
   { value: 'amount', label: 'Amount (USD)' },
   { value: 'asset', label: 'Asset' },
 ]
@@ -40,7 +39,7 @@ const getOperatorsForParameter = (param: ConditionParameter): { value: Condition
 }
 
 export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
-  const { requestPolicyChange, currentUser } = useApp()
+  const { requestPolicyChange, currentUser, externalAddresses } = useApp()
   
   const [name, setName] = useState(rule?.name || '')
   const [conditions, setConditions] = useState<Condition[]>(rule?.conditions || [{ id: 'temp-1', parameter: 'initiator', operator: 'equals', value: '' }])
@@ -50,6 +49,7 @@ export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
   const [approvalThreshold, setApprovalThreshold] = useState(rule?.approvalThreshold || 2)
   const [showConfirmDialog, setShowConfirmDialog] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [openMultiSelect, setOpenMultiSelect] = useState<number | null>(null)
 
   const addCondition = () => {
     setConditions([...conditions, {
@@ -225,7 +225,6 @@ export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
           </Select>
         )
       case 'sourceWallet':
-      case 'destination':
         return (
           <Select 
             value={condition.value as string} 
@@ -242,22 +241,146 @@ export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
             </SelectContent>
           </Select>
         )
-      case 'destinationType':
+      case 'destination': {
+        // Hierarchical multi-select dropdown with "Any", "Any Internal", "Any External", and specific addresses
+        const currentValue = condition.value
+        
+        // Get current selected values as array (for specific addresses)
+        const selectedValues: string[] = Array.isArray(currentValue) 
+          ? currentValue 
+          : (currentValue && !['any', 'any-internal', 'any-external'].includes(currentValue as string) 
+              ? [currentValue as string] 
+              : [])
+        
+        // Check if a category option is selected
+        const isAnySelected = currentValue === 'any'
+        const isAnyInternalSelected = currentValue === 'any-internal'
+        const isAnyExternalSelected = currentValue === 'any-external'
+        
+        const handleSelect = (id: string) => {
+          // Handle category selections (mutually exclusive with specific selections)
+          if (['any', 'any-internal', 'any-external'].includes(id)) {
+            updateCondition(index, { value: id, operator: 'equals' })
+            setOpenMultiSelect(null)
+            return
+          }
+          
+          // Handle specific address toggle
+          let newValues: string[]
+          if (selectedValues.includes(id)) {
+            newValues = selectedValues.filter(v => v !== id)
+          } else {
+            newValues = [...selectedValues, id]
+          }
+          
+          if (newValues.length === 0) {
+            updateCondition(index, { value: 'any', operator: 'equals' })
+          } else if (newValues.length === 1) {
+            updateCondition(index, { value: newValues[0], operator: 'equals' })
+          } else {
+            updateCondition(index, { value: newValues, operator: 'in' })
+          }
+        }
+        
+        const getDisplayText = () => {
+          if (isAnySelected) return 'Any Destination'
+          if (isAnyInternalSelected) return 'Any Internal Wallet'
+          if (isAnyExternalSelected) return 'Any External Address'
+          if (selectedValues.length === 0) return 'Select destination(s)'
+          if (selectedValues.length === 1) {
+            const vault = vaults.find(v => v.id === selectedValues[0])
+            if (vault) return `🏦 ${vault.name}`
+            const addr = externalAddresses.find(a => a.id === selectedValues[0])
+            if (addr) return `🌐 ${addr.label}`
+            return selectedValues[0]
+          }
+          return `${selectedValues.length} selected`
+        }
+        
         return (
-          <Select 
-            value={condition.value as string} 
-            onValueChange={(v) => updateCondition(index, { value: v })}
-          >
-            <SelectTrigger className={`w-[160px] ${selectClasses}`}>
-              <SelectValue placeholder="Select type" />
-            </SelectTrigger>
-            <SelectContent className={contentClasses}>
-              <SelectItem value="any" className={`${itemClasses} font-medium`}>Any</SelectItem>
-              <SelectItem value="internal" className={itemClasses}>Internal</SelectItem>
-              <SelectItem value="external" className={itemClasses}>External</SelectItem>
-            </SelectContent>
-          </Select>
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setOpenMultiSelect(openMultiSelect === index ? null : index)}
+              className={`w-[220px] ${selectClasses} rounded-md px-3 py-2 text-left flex items-center justify-between`}
+            >
+              <span className="truncate text-sm">{getDisplayText()}</span>
+              <svg className="w-4 h-4 ml-2 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+              </svg>
+            </button>
+            
+            {openMultiSelect === index && (
+              <div className={`absolute z-50 mt-1 w-[280px] ${contentClasses} rounded-md shadow-lg border border-gray-600 max-h-[350px] overflow-auto`}>
+                {/* Category options */}
+                <div className="border-b border-gray-600">
+                  <div
+                    onClick={() => handleSelect('any')}
+                    className={`px-3 py-2.5 cursor-pointer flex items-center gap-2 ${itemClasses} font-medium`}
+                  >
+                    <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${isAnySelected ? 'border-blue-500 bg-blue-500' : 'border-gray-400'}`}>
+                      {isAnySelected && <div className="w-2 h-2 bg-white rounded-full" />}
+                    </div>
+                    <span>Any Destination</span>
+                  </div>
+                  <div
+                    onClick={() => handleSelect('any-internal')}
+                    className={`px-3 py-2.5 cursor-pointer flex items-center gap-2 ${itemClasses}`}
+                  >
+                    <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${isAnyInternalSelected ? 'border-blue-500 bg-blue-500' : 'border-gray-400'}`}>
+                      {isAnyInternalSelected && <div className="w-2 h-2 bg-white rounded-full" />}
+                    </div>
+                    <span>🏦 Any Internal Wallet</span>
+                  </div>
+                  <div
+                    onClick={() => handleSelect('any-external')}
+                    className={`px-3 py-2.5 cursor-pointer flex items-center gap-2 ${itemClasses}`}
+                  >
+                    <div className={`w-4 h-4 rounded-full border-2 flex items-center justify-center ${isAnyExternalSelected ? 'border-blue-500 bg-blue-500' : 'border-gray-400'}`}>
+                      {isAnyExternalSelected && <div className="w-2 h-2 bg-white rounded-full" />}
+                    </div>
+                    <span>🌐 Any External Address</span>
+                  </div>
+                </div>
+                
+                {/* Internal Wallets */}
+                <div className="px-3 py-1.5 text-xs text-gray-400 bg-gray-700/50 font-medium">Internal Wallets</div>
+                {vaults.map(vault => (
+                  <div
+                    key={vault.id}
+                    onClick={() => handleSelect(vault.id)}
+                    className={`px-3 py-2 cursor-pointer flex items-center gap-2 ${itemClasses}`}
+                  >
+                    <div className={`w-4 h-4 rounded border flex items-center justify-center ${selectedValues.includes(vault.id) ? 'bg-blue-500 border-blue-500' : 'border-gray-400'}`}>
+                      {selectedValues.includes(vault.id) && <Check className="w-3 h-3 text-white" />}
+                    </div>
+                    <span className="truncate">🏦 {vault.name}</span>
+                  </div>
+                ))}
+                
+                {/* External Addresses */}
+                <div className="px-3 py-1.5 text-xs text-gray-400 bg-gray-700/50 font-medium">External Addresses</div>
+                {externalAddresses.length === 0 ? (
+                  <div className="px-3 py-2 text-sm text-gray-400 italic">No addresses whitelisted</div>
+                ) : (
+                  externalAddresses.map(addr => (
+                    <div
+                      key={addr.id}
+                      onClick={() => handleSelect(addr.id)}
+                      className={`px-3 py-2 cursor-pointer flex items-center gap-2 ${itemClasses}`}
+                    >
+                      <div className={`w-4 h-4 rounded border flex items-center justify-center ${selectedValues.includes(addr.id) ? 'bg-blue-500 border-blue-500' : 'border-gray-400'}`}>
+                        {selectedValues.includes(addr.id) && <Check className="w-3 h-3 text-white" />}
+                      </div>
+                      <span className="truncate">🌐 {addr.label}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
         )
+      }
       case 'asset':
         return (
           <Select 

@@ -1,4 +1,4 @@
-import type { User, UserGroup, Vault, Policy, Transfer, AssetType } from '@/types'
+import type { User, UserGroup, Vault, Policy, Transfer, AssetType, ExternalAddress } from '@/types'
 
 // Demo Users (all equal permissions per assignment)
 export const users: User[] = [
@@ -47,7 +47,51 @@ export const vaults: Vault[] = [
 // Internal wallet IDs (for destination checks)
 export const internalWalletIds = vaults.map(v => v.id)
 
+// External address whitelist (global, shared across all vaults)
+export const initialExternalAddresses: ExternalAddress[] = [
+  { 
+    id: 'ext-1', 
+    address: '0x742d35Cc6634C0532925a3b844Bc9e7595f8F8A3', 
+    label: 'Coinbase Hot Wallet',
+    network: 'ETH',
+    createdAt: new Date('2024-01-10')
+  },
+  { 
+    id: 'ext-2', 
+    address: '0xBc4781Ae6712F9E234d2a9bF2fAEf45dF819E21', 
+    label: 'Partner Exchange',
+    network: 'ETH',
+    createdAt: new Date('2024-01-12')
+  },
+  { 
+    id: 'ext-3', 
+    address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh', 
+    label: 'Kraken BTC Deposit',
+    network: 'BTC',
+    createdAt: new Date('2024-01-15')
+  },
+  { 
+    id: 'ext-4', 
+    address: '0x8894E0a0c962CB723c1976a4421c95949bE2D4E3', 
+    label: 'Vendor Payment Address',
+    network: 'USDC',
+    createdAt: new Date('2024-02-01')
+  },
+  { 
+    id: 'ext-5', 
+    address: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed', 
+    label: 'Binance Withdrawal',
+    network: 'ETH',
+    createdAt: new Date('2024-02-05')
+  },
+]
+
 // Sample Policies with Rules
+// Priority order per assignment:
+// 1. Block Ishai (specific deny - highest priority)
+// 2. Internal transfers auto-approved
+// 3. Large BTC external requires Finance approval
+// 4. Default: any transfer requires 2 org approvals
 export const initialPolicies: Policy[] = [
   {
     id: 'policy-treasury-1',
@@ -61,41 +105,41 @@ export const initialPolicies: Policy[] = [
     rules: [
       {
         id: 'rule-1',
-        name: 'Internal transfers auto-allowed',
+        name: 'Block Ishai Shoham',
         priority: 1,
         isActive: true,
         conditions: [
-          { id: 'cond-1', parameter: 'destinationType', operator: 'equals', value: 'internal' }
+          { id: 'cond-1', parameter: 'initiator', operator: 'equals', value: 'user-3' }
+        ],
+        action: 'deny'
+      },
+      {
+        id: 'rule-2',
+        name: 'Internal transfers auto-allowed',
+        priority: 2,
+        isActive: true,
+        conditions: [
+          { id: 'cond-2', parameter: 'destination', operator: 'equals', value: 'any-internal' }
         ],
         action: 'allow'
       },
       {
-        id: 'rule-2',
-        name: 'Large BTC requires Finance approval',
-        priority: 2,
+        id: 'rule-3',
+        name: 'Large BTC external requires Finance approval',
+        priority: 3,
         isActive: true,
         conditions: [
-          { id: 'cond-2a', parameter: 'asset', operator: 'equals', value: 'BTC' },
-          { id: 'cond-2b', parameter: 'amount', operator: 'greaterThan', value: 1000000 },
-          { id: 'cond-2c', parameter: 'destinationType', operator: 'equals', value: 'external' }
+          { id: 'cond-3a', parameter: 'asset', operator: 'equals', value: 'BTC' },
+          { id: 'cond-3b', parameter: 'amount', operator: 'greaterThan', value: 1000000 },
+          { id: 'cond-3c', parameter: 'destination', operator: 'equals', value: 'any-external' }
         ],
         action: 'escalate',
         approverGroupId: 'group-finance',
         approvalThreshold: 2
       },
       {
-        id: 'rule-3',
-        name: 'Block Ishai Shoham',
-        priority: 3,
-        isActive: true,
-        conditions: [
-          { id: 'cond-3', parameter: 'initiator', operator: 'equals', value: 'user-3' }
-        ],
-        action: 'deny'
-      },
-      {
         id: 'rule-4',
-        name: 'Default org approval',
+        name: 'Default: require 2 org approvals',
         priority: 4,
         isActive: true,
         conditions: [
@@ -143,40 +187,8 @@ export const initialPolicies: Policy[] = [
   }
 ]
 
-// Sample pending transfers for approval queue demo
-export const initialTransfers: Transfer[] = [
-  {
-    id: 'transfer-1',
-    initiatorId: 'user-4',
-    sourceVaultId: 'vault-treasury',
-    destinationAddress: '0x1234...abcd',
-    destinationType: 'external',
-    amount: 2500000,
-    asset: 'BTC',
-    status: 'pending_approval',
-    matchedRuleId: 'rule-2',
-    requiredApprovals: 2,
-    approvals: [
-      { userId: 'user-1', decision: 'approved', timestamp: new Date('2024-01-20T10:30:00') }
-    ],
-    createdAt: new Date('2024-01-20T10:00:00'),
-    updatedAt: new Date('2024-01-20T10:30:00')
-  },
-  {
-    id: 'transfer-2',
-    initiatorId: 'user-2',
-    sourceVaultId: 'vault-treasury',
-    destinationVaultId: 'vault-operations',
-    destinationType: 'internal',
-    amount: 50000,
-    asset: 'USDC',
-    status: 'allowed',
-    matchedRuleId: 'rule-1',
-    approvals: [],
-    createdAt: new Date('2024-01-19T14:00:00'),
-    updatedAt: new Date('2024-01-19T14:00:00')
-  }
-]
+// Transfers - start empty for fresh demo
+export const initialTransfers: Transfer[] = []
 
 // Asset display info
 export const assetInfo: Record<AssetType, { symbol: string; name: string; icon: string }> = {

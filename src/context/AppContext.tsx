@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, useCallback, type ReactNode } from 'react'
-import type { User, UserGroup, Vault, Policy, Transfer, Rule, PolicyChangeRequest } from '@/types'
-import { users, userGroups, vaults, initialPolicies, initialTransfers } from '@/data/mockData'
+import type { User, UserGroup, Vault, Policy, Transfer, Rule, PolicyChangeRequest, ExternalAddress } from '@/types'
+import { users, userGroups, vaults, initialPolicies, initialTransfers, initialExternalAddresses } from '@/data/mockData'
 
 interface AppState {
   currentUser: User
@@ -9,6 +9,7 @@ interface AppState {
   transfers: Transfer[]
   groups: UserGroup[]
   policyChangeRequests: PolicyChangeRequest[]
+  externalAddresses: ExternalAddress[]
 }
 
 interface AppContextType extends AppState {
@@ -38,11 +39,16 @@ interface AppContextType extends AppState {
   approvePolicyChange: (requestId: string, userId: string, decision: 'approved' | 'rejected') => void
   getPendingPolicyChanges: () => PolicyChangeRequest[]
   isFinanceTeamMember: (userId: string) => boolean
+  // External address operations
+  addExternalAddress: (address: Omit<ExternalAddress, 'id' | 'createdAt'>) => void
+  updateExternalAddress: (id: string, updates: Partial<ExternalAddress>) => void
+  deleteExternalAddress: (id: string) => void
   // Helpers
   getPoliciesForVault: (vaultId: string) => Policy[]
   getPendingTransfers: () => Transfer[]
   getUserById: (id: string) => User | undefined
   getVaultById: (id: string) => Vault | undefined
+  getExternalAddressById: (id: string) => ExternalAddress | undefined
   allUsers: User[]
   allVaults: Vault[]
   allUserGroups: UserGroup[]
@@ -57,6 +63,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [transfers, setTransfers] = useState<Transfer[]>(initialTransfers)
   const [groups, setGroups] = useState<UserGroup[]>(userGroups)
   const [policyChangeRequests, setPolicyChangeRequests] = useState<PolicyChangeRequest[]>([])
+  const [externalAddresses, setExternalAddresses] = useState<ExternalAddress[]>(initialExternalAddresses)
 
   // Generate unique IDs
   const generateId = (prefix: string) => `${prefix}-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`
@@ -137,11 +144,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // Transfer operations
   const createTransfer = useCallback((transfer: Omit<Transfer, 'id' | 'createdAt' | 'updatedAt' | 'approvals'>) => {
     const now = new Date()
+    const isFinalStatus = transfer.status === 'allowed' || transfer.status === 'denied'
     setTransfers(prev => [...prev, {
       ...transfer,
       id: generateId('transfer'),
       approvals: [],
       createdAt: now,
+      evaluatedAt: now,  // Policy engine evaluated at creation
+      completedAt: isFinalStatus ? now : undefined,  // Set if auto-allowed/denied
       updatedAt: now
     }])
   }, [])
@@ -158,13 +168,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
       const hasRejection = newApprovals.some(a => a.decision === 'rejected')
       
       let newStatus = t.status
+      let isFinal = false
       if (hasRejection) {
         newStatus = 'rejected'
+        isFinal = true
       } else if (approvedCount >= (t.requiredApprovals || 1)) {
         newStatus = 'approved'
+        isFinal = true
       }
       
-      return { ...t, approvals: newApprovals, status: newStatus, updatedAt: new Date() }
+      const now = new Date()
+      return { 
+        ...t, 
+        approvals: newApprovals, 
+        status: newStatus, 
+        completedAt: isFinal ? now : t.completedAt,
+        updatedAt: now 
+      }
     }))
   }, [])
 
@@ -253,10 +273,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         reorderRules(request.policyId, ruleIds)
       }
       // Still create the request record but mark as approved
+      const now = new Date()
       setPolicyChangeRequests(prev => [...prev, {
         ...request,
         id: generateId('pcr'),
-        createdAt: new Date(),
+        createdAt: now,
+        resolvedAt: now,  // Auto-approved immediately
         status: 'approved',
         approvals: initialApprovals,
         requiredApprovals
@@ -300,9 +322,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
     
     // Update state first
+    const isFinal = newStatus === 'approved' || newStatus === 'rejected'
+    const now = new Date()
     setPolicyChangeRequests(prev => prev.map(req => 
       req.id === requestId 
-        ? { ...req, approvals: newApprovals, status: newStatus }
+        ? { ...req, approvals: newApprovals, status: newStatus, resolvedAt: isFinal ? now : req.resolvedAt }
         : req
     ))
     
@@ -325,6 +349,29 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return policyChangeRequests.filter(r => r.status === 'pending')
   }, [policyChangeRequests])
 
+  // External address operations
+  const addExternalAddress = useCallback((address: Omit<ExternalAddress, 'id' | 'createdAt'>) => {
+    setExternalAddresses(prev => [...prev, {
+      ...address,
+      id: generateId('ext'),
+      createdAt: new Date()
+    }])
+  }, [])
+
+  const updateExternalAddress = useCallback((id: string, updates: Partial<ExternalAddress>) => {
+    setExternalAddresses(prev => prev.map(addr => 
+      addr.id === id ? { ...addr, ...updates } : addr
+    ))
+  }, [])
+
+  const deleteExternalAddress = useCallback((id: string) => {
+    setExternalAddresses(prev => prev.filter(addr => addr.id !== id))
+  }, [])
+
+  const getExternalAddressById = useCallback((id: string) => {
+    return externalAddresses.find(addr => addr.id === id)
+  }, [externalAddresses])
+
   const value: AppContextType = {
     currentUser,
     currentVault,
@@ -332,6 +379,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     transfers,
     groups,
     policyChangeRequests,
+    externalAddresses,
     setCurrentUser,
     setCurrentVault,
     createPolicy,
@@ -353,10 +401,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     approvePolicyChange,
     getPendingPolicyChanges,
     isFinanceTeamMember,
+    addExternalAddress,
+    updateExternalAddress,
+    deleteExternalAddress,
     getPoliciesForVault,
     getPendingTransfers,
     getUserById,
     getVaultById,
+    getExternalAddressById,
     allUsers: users,
     allVaults: vaults,
     allUserGroups: groups

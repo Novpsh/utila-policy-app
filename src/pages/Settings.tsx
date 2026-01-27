@@ -1,15 +1,29 @@
 import { useState } from 'react'
 import { useApp } from '@/context/AppContext'
 import { Button } from '@/components/ui/button'
-import { Plus, Users, Trash2, UserPlus, X } from 'lucide-react'
+import { Plus, Users, Trash2, UserPlus, X, Wallet, Globe, Edit2, Building2 } from 'lucide-react'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import type { AssetType } from '@/types'
+
+type AddressTab = 'internal' | 'external'
 
 export function Settings() {
-  const { groups, allUsers, getUserById, createGroup, updateGroup, deleteGroup, addMemberToGroup, removeMemberFromGroup } = useApp()
+  const { 
+    groups, allUsers, allVaults, getUserById, createGroup, updateGroup, deleteGroup, addMemberToGroup, removeMemberFromGroup,
+    externalAddresses, addExternalAddress, updateExternalAddress, deleteExternalAddress
+  } = useApp()
   const [isCreatingGroup, setIsCreatingGroup] = useState(false)
   const [newGroupName, setNewGroupName] = useState('')
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null)
   const [addingMemberToGroup, setAddingMemberToGroup] = useState<string | null>(null)
+  
+  // Address whitelist state
+  const [addressTab, setAddressTab] = useState<AddressTab>('internal')
+  const [isAddingAddress, setIsAddingAddress] = useState(false)
+  const [newAddressLabel, setNewAddressLabel] = useState('')
+  const [newAddressValue, setNewAddressValue] = useState('')
+  const [newAddressNetwork, setNewAddressNetwork] = useState<AssetType>('ETH')
+  const [editingAddressId, setEditingAddressId] = useState<string | null>(null)
 
   const handleCreateGroup = () => {
     if (!newGroupName.trim()) return
@@ -198,6 +212,221 @@ export function Settings() {
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+        </div>
+      </div>
+      {/* Address Whitelist Section */}
+      <div className="bg-white border rounded-lg overflow-hidden">
+        <div className="flex items-center justify-between px-6 py-4 border-b bg-gray-50">
+          <div className="flex items-center gap-2">
+            <Wallet className="w-5 h-5 text-gray-600" />
+            <h2 className="text-lg font-semibold text-gray-900">Address Whitelist</h2>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="flex border-b">
+          <button
+            onClick={() => setAddressTab('internal')}
+            className={`flex-1 px-4 py-3 text-sm font-medium transition-colors ${
+              addressTab === 'internal'
+                ? 'text-blue-600 border-b-2 border-blue-600 bg-blue-50'
+                : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
+            }`}
+          >
+            <div className="flex items-center justify-center gap-2">
+              <Building2 className="w-4 h-4" />
+              Internal Wallets ({allVaults.length})
+            </div>
+          </button>
+          <button
+            onClick={() => setAddressTab('external')}
+            className={`flex-1 px-4 py-3 text-sm font-medium transition-colors ${
+              addressTab === 'external'
+                ? 'text-blue-600 border-b-2 border-blue-600 bg-blue-50'
+                : 'text-gray-500 hover:text-gray-700 hover:bg-gray-50'
+            }`}
+          >
+            <div className="flex items-center justify-center gap-2">
+              <Globe className="w-4 h-4" />
+              External Addresses ({externalAddresses.length})
+            </div>
+          </button>
+        </div>
+
+        <div className="p-6">
+          {addressTab === 'internal' ? (
+            /* Internal Wallets (Read-only view of vaults) */
+            <div className="space-y-3">
+              <p className="text-sm text-gray-500 mb-4">
+                Internal wallets are your Utila vaults. Transfers between these are considered internal.
+              </p>
+              {allVaults.map(vault => (
+                <div key={vault.id} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg border">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 bg-blue-100 rounded-lg flex items-center justify-center">
+                      <Building2 className="w-5 h-5 text-blue-600" />
+                    </div>
+                    <div>
+                      <div className="font-medium text-gray-900">{vault.name}</div>
+                      <div className="text-xs text-gray-500 font-mono">{vault.id}</div>
+                    </div>
+                  </div>
+                  <span className="text-xs px-2 py-1 bg-green-100 text-green-700 rounded-full">Internal</span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            /* External Addresses */
+            <div className="space-y-4">
+              {/* Add External Address Form */}
+              {isAddingAddress ? (
+                <div className="p-4 bg-gray-50 rounded-lg border space-y-3">
+                  <h3 className="text-sm font-medium text-gray-700">Add External Address</h3>
+                  <div className="grid grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      value={newAddressLabel}
+                      onChange={(e) => setNewAddressLabel(e.target.value)}
+                      placeholder="Label (e.g., Coinbase Wallet)"
+                      className="px-3 py-2 border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                      autoFocus
+                    />
+                    <Select value={newAddressNetwork} onValueChange={(v) => setNewAddressNetwork(v as AssetType)}>
+                      <SelectTrigger className="bg-white">
+                        <SelectValue placeholder="Network" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="ETH">Ethereum (ETH)</SelectItem>
+                        <SelectItem value="BTC">Bitcoin (BTC)</SelectItem>
+                        <SelectItem value="USDC">USDC</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <input
+                    type="text"
+                    value={newAddressValue}
+                    onChange={(e) => setNewAddressValue(e.target.value)}
+                    placeholder="Address (e.g., 0x742d35Cc6634C0532925a3b844Bc9e7595f8F8A3)"
+                    className="w-full px-3 py-2 border rounded-lg text-sm font-mono focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                  <div className="flex justify-end gap-2">
+                    <Button 
+                      onClick={() => {
+                        setIsAddingAddress(false)
+                        setNewAddressLabel('')
+                        setNewAddressValue('')
+                      }} 
+                      variant="outline" 
+                      size="sm"
+                    >
+                      Cancel
+                    </Button>
+                    <Button 
+                      onClick={() => {
+                        if (newAddressLabel.trim() && newAddressValue.trim()) {
+                          addExternalAddress({
+                            label: newAddressLabel.trim(),
+                            address: newAddressValue.trim(),
+                            network: newAddressNetwork
+                          })
+                          setNewAddressLabel('')
+                          setNewAddressValue('')
+                          setIsAddingAddress(false)
+                        }
+                      }}
+                      size="sm" 
+                      className="bg-blue-600 hover:bg-blue-700"
+                      disabled={!newAddressLabel.trim() || !newAddressValue.trim()}
+                    >
+                      Add Address
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <Button
+                  onClick={() => setIsAddingAddress(true)}
+                  className="w-full bg-[#1a2b4b] hover:bg-[#243a5e] text-white"
+                >
+                  <Plus className="w-4 h-4 mr-2" />
+                  Add External Address
+                </Button>
+              )}
+
+              {/* External Addresses List */}
+              {externalAddresses.length === 0 ? (
+                <div className="text-center py-8 text-gray-500">
+                  <Globe className="w-12 h-12 mx-auto mb-4 text-gray-300" />
+                  <p>No external addresses whitelisted</p>
+                  <p className="text-sm">Add addresses to use them in policy rules</p>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {externalAddresses.map(addr => (
+                    <div key={addr.id} className="flex items-center justify-between p-4 bg-gray-50 rounded-lg border group">
+                      <div className="flex items-center gap-3 flex-1 min-w-0">
+                        <div className="w-10 h-10 bg-purple-100 rounded-lg flex items-center justify-center flex-shrink-0">
+                          <Globe className="w-5 h-5 text-purple-600" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          {editingAddressId === addr.id ? (
+                            <input
+                              type="text"
+                              defaultValue={addr.label}
+                              onBlur={(e) => {
+                                updateExternalAddress(addr.id, { label: e.target.value })
+                                setEditingAddressId(null)
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  updateExternalAddress(addr.id, { label: e.currentTarget.value })
+                                  setEditingAddressId(null)
+                                }
+                              }}
+                              className="px-2 py-1 border rounded text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-500"
+                              autoFocus
+                            />
+                          ) : (
+                            <div 
+                              className="font-medium text-gray-900 cursor-pointer hover:text-blue-600"
+                              onClick={() => setEditingAddressId(addr.id)}
+                            >
+                              {addr.label}
+                            </div>
+                          )}
+                          <div className="text-xs text-gray-500 font-mono truncate">{addr.address}</div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 flex-shrink-0">
+                        {addr.network && (
+                          <span className="text-xs px-2 py-1 bg-gray-200 text-gray-600 rounded-full">
+                            {addr.network}
+                          </span>
+                        )}
+                        <button
+                          onClick={() => setEditingAddressId(addr.id)}
+                          className="p-1.5 text-gray-400 hover:text-blue-600 hover:bg-blue-50 rounded opacity-0 group-hover:opacity-100 transition-all"
+                          title="Edit"
+                        >
+                          <Edit2 className="w-4 h-4" />
+                        </button>
+                        <button
+                          onClick={() => {
+                            if (confirm('Remove this address from whitelist?')) {
+                              deleteExternalAddress(addr.id)
+                            }
+                          }}
+                          className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded opacity-0 group-hover:opacity-100 transition-all"
+                          title="Delete"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

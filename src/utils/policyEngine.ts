@@ -1,4 +1,5 @@
-import type { Policy, Rule, Condition, Transfer, EvaluationResult } from '@/types'
+import type { Policy, Rule, Condition, Transfer, EvaluationResult, ExternalAddress } from '@/types'
+import { vaults as internalWallets } from '@/data/mockData'
 
 /**
  * Policy Engine: Evaluates transfers against policy rules
@@ -6,7 +7,12 @@ import type { Policy, Rule, Condition, Transfer, EvaluationResult } from '@/type
  */
 
 // Check if a single condition matches the transfer
-function evaluateCondition(condition: Condition, transfer: Partial<Transfer>): boolean {
+// externalAddresses is passed to resolve external address IDs
+function evaluateCondition(
+  condition: Condition, 
+  transfer: Partial<Transfer>,
+  externalAddresses: ExternalAddress[] = []
+): boolean {
   const { parameter, operator, value } = condition
   
   // "Any" value always matches - skip this condition check
@@ -21,9 +27,64 @@ function evaluateCondition(condition: Condition, transfer: Partial<Transfer>): b
     case 'sourceWallet':
       transferValue = transfer.sourceVaultId
       break
-    case 'destination':
-      transferValue = transfer.destinationVaultId || transfer.destinationAddress
+    case 'destination': {
+      // Handle hierarchical destination values:
+      // - 'any' = matches any destination
+      // - 'any-internal' = matches any internal wallet
+      // - 'any-external' = matches any external address
+      // - specific vault ID = matches that vault
+      // - specific external address ID = matches that address
+      // - array of IDs = matches if destination is in the array
+      
+      // Handle "any" - always matches
+      if (value === 'any') return true
+      
+      // Handle "any-internal" - matches if destination is internal
+      if (value === 'any-internal') {
+        return transfer.destinationType === 'internal' || 
+               internalWallets.some(v => v.id === transfer.destinationVaultId)
+      }
+      
+      // Handle "any-external" - matches if destination is external
+      if (value === 'any-external') {
+        return transfer.destinationType === 'external' ||
+               (!transfer.destinationVaultId && !!transfer.destinationAddress)
+      }
+      
+      // Handle array of specific addresses (multi-select)
+      if (Array.isArray(value)) {
+        const destId = transfer.destinationVaultId || transfer.destinationAddress
+        // Check if destination matches any in the array
+        if (value.includes(destId as string)) {
+          return operator === 'in'
+        }
+        // Also check if transfer's address matches any external address in the array
+        for (const id of value) {
+          const extAddr = externalAddresses.find(a => a.id === id)
+          if (extAddr && transfer.destinationAddress === extAddr.address) {
+            return operator === 'in'
+          }
+        }
+        return operator === 'notIn'
+      }
+      
+      // Handle specific vault or external address ID
+      const isConditionInternalWallet = internalWallets.some(v => v.id === value)
+      const conditionExternalAddr = externalAddresses.find(a => a.id === value)
+      
+      if (isConditionInternalWallet) {
+        transferValue = transfer.destinationVaultId
+      } else if (conditionExternalAddr) {
+        // Match against actual address
+        if (transfer.destinationAddress === conditionExternalAddr.address) {
+          return operator === 'equals'
+        }
+        transferValue = transfer.destinationVaultId || transfer.destinationAddress
+      } else {
+        transferValue = transfer.destinationVaultId || transfer.destinationAddress
+      }
       break
+    }
     case 'destinationType':
       transferValue = transfer.destinationType
       break
@@ -62,21 +123,27 @@ function evaluateCondition(condition: Condition, transfer: Partial<Transfer>): b
 }
 
 // Check if all conditions in a rule match (AND logic)
-function evaluateRule(rule: Rule, transfer: Partial<Transfer>): boolean {
+function evaluateRule(
+  rule: Rule, 
+  transfer: Partial<Transfer>,
+  externalAddresses: ExternalAddress[] = []
+): boolean {
   if (!rule.isActive) return false
   if (rule.conditions.length === 0) return true // No conditions = always matches
   
-  return rule.conditions.every(condition => evaluateCondition(condition, transfer))
+  return rule.conditions.every(condition => evaluateCondition(condition, transfer, externalAddresses))
 }
 
 /**
  * Evaluate a transfer against a policy's rules
  * Returns the first matching rule's action (first-match-wins)
  * Returns 'deny' if no rule matches (default deny)
+ * @param externalAddresses - Optional list of whitelisted external addresses for destination matching
  */
 export function evaluateTransfer(
   transfer: Partial<Transfer>,
-  policy: Policy | null
+  policy: Policy | null,
+  externalAddresses: ExternalAddress[] = []
 ): EvaluationResult {
   // No policy = deny all
   if (!policy || !policy.isActive) {
@@ -94,7 +161,7 @@ export function evaluateTransfer(
   
   // Evaluate each rule in priority order
   for (const rule of sortedRules) {
-    if (evaluateRule(rule, transfer)) {
+    if (evaluateRule(rule, transfer, externalAddresses)) {
       return {
         action: rule.action,
         matchedRule: rule,
@@ -133,11 +200,24 @@ export function formatCondition(condition: Condition): string {
     notIn: 'is not in'
   }
   
+  // Special display values for destination
+  const destinationLabels: Record<string, string> = {
+    'any': 'Any Destination',
+    'any-internal': 'Any Internal Wallet',
+    'any-external': 'Any External Address'
+  }
+  
   const param = parameterLabels[condition.parameter] || condition.parameter
   const op = operatorLabels[condition.operator] || condition.operator
-  const val = Array.isArray(condition.value) 
-    ? condition.value.join(', ')
-    : condition.value
+  
+  let val: string
+  if (condition.parameter === 'destination' && typeof condition.value === 'string' && destinationLabels[condition.value]) {
+    val = destinationLabels[condition.value]
+  } else if (Array.isArray(condition.value)) {
+    val = `[${condition.value.length} addresses]`
+  } else {
+    val = String(condition.value)
+  }
   
   return `${param} ${op} ${val}`
 }

@@ -44,6 +44,15 @@ export interface Vault {
   balance: Record<AssetType, number>
 }
 
+// External address whitelist entry (global, shared across all vaults)
+export interface ExternalAddress {
+  id: string
+  address: string      // The actual crypto address
+  label: string        // Friendly name (e.g., "Coinbase Hot Wallet")
+  network?: AssetType  // Optional: which network/asset this is for
+  createdAt: Date
+}
+
 export interface Condition {
   id: string
   parameter: ConditionParameter
@@ -103,6 +112,8 @@ export interface Transfer {
   requiredApprovals?: number
   approvals: TransferApproval[]
   createdAt: Date
+  evaluatedAt?: Date      // When policy engine made decision
+  completedAt?: Date      // When final status reached (approved/rejected/denied)
   updatedAt: Date
 }
 
@@ -128,6 +139,7 @@ export interface PolicyChangeRequest {
   policyId: string
   proposerId: string
   createdAt: Date
+  resolvedAt?: Date       // When request was approved/rejected
   status: 'pending' | 'approved' | 'rejected'
   approvals: PolicyChangeApproval[]
   requiredApprovals: number
