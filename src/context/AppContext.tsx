@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useCallback, type ReactNode } from 'react'
-import type { User, UserGroup, Vault, Policy, Transfer, Rule, PolicyChangeRequest, ExternalAddress } from '@/types'
+import type { User, UserGroup, Vault, Policy, Transfer, Rule, PolicyChangeRequest, ExternalAddress, Wallet } from '@/types'
 import { users, userGroups, vaults, initialPolicies, initialTransfers, initialExternalAddresses } from '@/data/mockData'
 
 interface AppState {
@@ -48,6 +48,7 @@ interface AppContextType extends AppState {
   getPendingTransfers: () => Transfer[]
   getUserById: (id: string) => User | undefined
   getVaultById: (id: string) => Vault | undefined
+  getWalletById: (walletId: string) => Wallet | undefined
   getExternalAddressById: (id: string) => ExternalAddress | undefined
   allUsers: User[]
   allVaults: Vault[]
@@ -372,6 +373,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return externalAddresses.find(addr => addr.id === id)
   }, [externalAddresses])
 
+  const getWalletById = useCallback((walletId: string) => {
+    for (const vault of vaults) {
+      const wallet = vault.wallets.find(w => w.id === walletId)
+      if (wallet) return wallet
+    }
+    return undefined
+  }, [])
+
   const value: AppContextType = {
     currentUser,
     currentVault,
@@ -408,6 +417,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     getPendingTransfers,
     getUserById,
     getVaultById,
+    getWalletById,
     getExternalAddressById,
     allUsers: users,
     allVaults: vaults,

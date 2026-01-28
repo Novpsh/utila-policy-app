@@ -1,5 +1,5 @@
 import type { Policy, Rule, Condition, Transfer, EvaluationResult, ExternalAddress } from '@/types'
-import { vaults as internalWallets } from '@/data/mockData'
+import { vaults as internalWallets, userGroups } from '@/data/mockData'
 
 /**
  * Policy Engine: Evaluates transfers against policy rules
@@ -21,11 +21,22 @@ function evaluateCondition(
   let transferValue: string | number | undefined
   
   switch (parameter) {
-    case 'initiator':
+    case 'initiator': {
+      // Check if condition value is a user group ID
+      const group = userGroups.find(g => g.id === value)
+      if (group) {
+        // Match if initiator is a member of the group
+        return group.memberIds.includes(transfer.initiatorId as string)
+      }
       transferValue = transfer.initiatorId
       break
+    }
     case 'sourceWallet':
-      transferValue = transfer.sourceVaultId
+      // Match on specific wallet ID within the vault
+      // 'any' means any wallet in the vault (already handled above)
+      // Array of wallet IDs for multi-select
+      // Single wallet ID for specific wallet
+      transferValue = transfer.sourceWalletId
       break
     case 'destination': {
       // Handle hierarchical destination values:
@@ -213,6 +224,10 @@ export function formatCondition(condition: Condition): string {
   let val: string
   if (condition.parameter === 'destination' && typeof condition.value === 'string' && destinationLabels[condition.value]) {
     val = destinationLabels[condition.value]
+  } else if (condition.parameter === 'initiator' && typeof condition.value === 'string') {
+    // Check if it's a user group
+    const group = userGroups.find(g => g.id === condition.value)
+    val = group ? `👥 ${group.name}` : String(condition.value)
   } else if (Array.isArray(condition.value)) {
     val = `[${condition.value.length} addresses]`
   } else {

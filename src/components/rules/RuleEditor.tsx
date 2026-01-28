@@ -39,7 +39,7 @@ const getOperatorsForParameter = (param: ConditionParameter): { value: Condition
 }
 
 export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
-  const { requestPolicyChange, currentUser, externalAddresses } = useApp()
+  const { requestPolicyChange, currentUser, currentVault, externalAddresses } = useApp()
   
   const [name, setName] = useState(rule?.name || '')
   const [conditions, setConditions] = useState<Condition[]>(rule?.conditions || [{ id: 'temp-1', parameter: 'initiator', operator: 'equals', value: '' }])
@@ -87,7 +87,10 @@ export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
     
     if (parameter === 'initiator') {
       const user = users.find(u => u.id === value)
-      return user?.name || String(value)
+      if (user) return user.name
+      const group = userGroups.find(g => g.id === value)
+      if (group) return `👥 ${group.name}`
+      return String(value)
     }
     if (parameter === 'amount') {
       const op = operator === 'greaterThan' ? '>' : operator === 'lessThan' ? '<' : 
@@ -97,9 +100,15 @@ export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
     if (parameter === 'destinationType') {
       return value === 'internal' ? 'Internal' : value === 'external' ? 'External' : String(value)
     }
-    if (parameter === 'destination' || parameter === 'sourceWallet') {
+    if (parameter === 'destination') {
       const vault = vaults.find(v => v.id === value)
       return vault?.name || String(value)
+    }
+    if (parameter === 'sourceWallet') {
+      // Find wallet by ID in current vault
+      const wallet = currentVault.wallets.find(w => w.id === value)
+      if (wallet) return wallet.label
+      return String(value)
     }
     return String(value)
   }
@@ -213,11 +222,18 @@ export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
             value={condition.value as string} 
             onValueChange={(v) => updateCondition(index, { value: v })}
           >
-            <SelectTrigger className={`w-[160px] ${selectClasses}`}>
-              <SelectValue placeholder="Select user" />
+            <SelectTrigger className={`w-[180px] ${selectClasses}`}>
+              <SelectValue placeholder="Select user or group" />
             </SelectTrigger>
             <SelectContent className={contentClasses}>
-              <SelectItem value="any" className={`${itemClasses} font-medium`}>Any</SelectItem>
+              <SelectItem value="any" className={`${itemClasses} font-medium`}>Any User</SelectItem>
+              <div className="px-2 py-1.5 text-xs text-gray-400 font-medium border-t border-gray-600 mt-1">User Groups</div>
+              {userGroups.map(group => (
+                <SelectItem key={group.id} value={group.id} className={itemClasses}>
+                  👥 {group.name} ({group.memberIds.length})
+                </SelectItem>
+              ))}
+              <div className="px-2 py-1.5 text-xs text-gray-400 font-medium border-t border-gray-600 mt-1">Individual Users</div>
               {users.map(user => (
                 <SelectItem key={user.id} value={user.id} className={itemClasses}>{user.name}</SelectItem>
               ))}
@@ -230,13 +246,16 @@ export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
             value={condition.value as string} 
             onValueChange={(v) => updateCondition(index, { value: v })}
           >
-            <SelectTrigger className={`w-[160px] ${selectClasses}`}>
-              <SelectValue placeholder="Select vault" />
+            <SelectTrigger className={`w-[200px] ${selectClasses}`}>
+              <SelectValue placeholder="Select wallet" />
             </SelectTrigger>
             <SelectContent className={contentClasses}>
               <SelectItem value="any" className={`${itemClasses} font-medium`}>Any</SelectItem>
-              {vaults.map(vault => (
-                <SelectItem key={vault.id} value={vault.id} className={itemClasses}>{vault.name}</SelectItem>
+              <div className="px-2 py-1.5 text-xs text-gray-400 font-medium">{currentVault.name} Wallets</div>
+              {currentVault.wallets.map(wallet => (
+                <SelectItem key={wallet.id} value={wallet.id} className={itemClasses}>
+                  {wallet.label}
+                </SelectItem>
               ))}
             </SelectContent>
           </Select>
@@ -288,8 +307,11 @@ export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
           if (isAnyExternalSelected) return 'Any External Address'
           if (selectedValues.length === 0) return 'Select destination(s)'
           if (selectedValues.length === 1) {
-            const vault = vaults.find(v => v.id === selectedValues[0])
-            if (vault) return `🏦 ${vault.name}`
+            // Check for wallet in any vault
+            for (const vault of vaults) {
+              const wallet = vault.wallets.find(w => w.id === selectedValues[0])
+              if (wallet) return `🏦 ${vault.name} - ${wallet.label}`
+            }
             const addr = externalAddresses.find(a => a.id === selectedValues[0])
             if (addr) return `🌐 ${addr.label}`
             return selectedValues[0]
@@ -345,18 +367,20 @@ export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
                 
                 {/* Internal Wallets */}
                 <div className="px-3 py-1.5 text-xs text-gray-400 bg-gray-700/50 font-medium">Internal Wallets</div>
-                {vaults.map(vault => (
-                  <div
-                    key={vault.id}
-                    onClick={() => handleSelect(vault.id)}
-                    className={`px-3 py-2 cursor-pointer flex items-center gap-2 ${itemClasses}`}
-                  >
-                    <div className={`w-4 h-4 rounded border flex items-center justify-center ${selectedValues.includes(vault.id) ? 'bg-blue-500 border-blue-500' : 'border-gray-400'}`}>
-                      {selectedValues.includes(vault.id) && <Check className="w-3 h-3 text-white" />}
+                {vaults.flatMap(vault => 
+                  vault.wallets.map(wallet => (
+                    <div
+                      key={wallet.id}
+                      onClick={() => handleSelect(wallet.id)}
+                      className={`px-3 py-2 cursor-pointer flex items-center gap-2 ${itemClasses}`}
+                    >
+                      <div className={`w-4 h-4 rounded border flex items-center justify-center ${selectedValues.includes(wallet.id) ? 'bg-blue-500 border-blue-500' : 'border-gray-400'}`}>
+                        {selectedValues.includes(wallet.id) && <Check className="w-3 h-3 text-white" />}
+                      </div>
+                      <span className="truncate">🏦 {vault.name} - {wallet.label}</span>
                     </div>
-                    <span className="truncate">🏦 {vault.name}</span>
-                  </div>
-                ))}
+                  ))
+                )}
                 
                 {/* External Addresses */}
                 <div className="px-3 py-1.5 text-xs text-gray-400 bg-gray-700/50 font-medium">External Addresses</div>
@@ -460,7 +484,7 @@ export function RuleEditor({ policyId, rule, onClose }: RuleEditorProps) {
           <div>
             <label className="text-sm font-medium text-white mb-1 block">Conditions</label>
             <p className="text-sm text-gray-400 mb-4">
-              Define when this rule should apply. All conditions must be met (AND logic).
+              Define when this rule should apply. All conditions must be met (AND logic). Unset conditions default to "Any".
             </p>
             
             <div className="space-y-3">

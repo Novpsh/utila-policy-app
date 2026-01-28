@@ -15,6 +15,7 @@ export function PolicyDashboard() {
     createPolicy, 
     getUserById, 
     allUserGroups,
+    allVaults,
     requestPolicyChange,
     approvePolicyChange,
     isFinanceTeamMember,
@@ -70,6 +71,15 @@ export function PolicyDashboard() {
   const rules = activePolicy?.rules.sort((a, b) => a.priority - b.priority) || []
 
 
+  // Helper to get wallet label by ID
+  const getWalletLabel = (walletId: string): string => {
+    for (const vault of allVaults) {
+      const wallet = vault.wallets.find(w => w.id === walletId)
+      if (wallet) return wallet.label
+    }
+    return walletId
+  }
+
   // Helper to get condition value display
   const getConditionDisplay = (rule: Rule, param: string): string => {
     const condition = rule.conditions.find(c => c.parameter === param)
@@ -82,6 +92,13 @@ export function PolicyDashboard() {
       const user = getUserById(condition.value as string)
       return user?.name || String(condition.value)
     }
+    if (param === 'sourceWallet') {
+      // Handle array of wallet IDs
+      if (Array.isArray(condition.value)) {
+        return condition.value.map(id => getWalletLabel(id)).join(', ')
+      }
+      return getWalletLabel(condition.value as string)
+    }
     if (param === 'destinationType') {
       return condition.value === 'internal' ? 'Internal' : condition.value === 'external' ? 'External' : String(condition.value)
     }
@@ -92,21 +109,31 @@ export function PolicyDashboard() {
     return String(condition.value)
   }
 
-  // Get action display
+  // Get action display with signer info for escalate rules
   const getActionDisplay = (rule: Rule) => {
     switch (rule.action) {
       case 'allow':
         return <Badge className="bg-green-100 text-green-700 hover:bg-green-100">Auto Approve</Badge>
       case 'deny':
         return <Badge className="bg-red-100 text-red-700 hover:bg-red-100">Deny</Badge>
-      case 'escalate':
-        return <Badge className="bg-yellow-100 text-yellow-700 hover:bg-yellow-100">Require Approval</Badge>
+      case 'escalate': {
+        const group = allUserGroups.find(g => g.id === rule.approverGroupId)
+        const signerText = group && rule.approvalThreshold 
+          ? `${rule.approvalThreshold} of ${group.name}` 
+          : 'Not configured'
+        return (
+          <div className="flex flex-col gap-0.5">
+            <Badge className="bg-yellow-100 text-yellow-700 hover:bg-yellow-100 w-fit">Require Approval</Badge>
+            <span className="text-xs text-gray-500">{signerText}</span>
+          </div>
+        )
+      }
       default:
         return <Badge>{rule.action}</Badge>
     }
   }
 
-  // Get signer display for escalate rules
+  // Get signer display for escalate rules (used in change requests comparison)
   const getSignerDisplay = (rule: Rule) => {
     if (rule.action !== 'escalate') return '—'
     const group = allUserGroups.find(g => g.id === rule.approverGroupId)
@@ -390,8 +417,8 @@ export function PolicyDashboard() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex items-center gap-4">
+        <div className="flex-1">
           <h1 className="text-2xl font-bold text-[#1a2b4b]">Policy Rules</h1>
           <p className="text-gray-500">
             {currentVault.name} · Generate rules, adjust priority, remove entries
@@ -399,7 +426,7 @@ export function PolicyDashboard() {
         </div>
         {activeTab === 'rules' && (
           <Button 
-            className="bg-[#1a56db] hover:bg-[#1e40af] text-white"
+            className="bg-[#1a56db] hover:bg-[#1e40af] text-white shrink-0"
             onClick={() => setIsCreatingRule(true)}
           >
             <Plus className="w-4 h-4 mr-2" />
@@ -451,7 +478,7 @@ export function PolicyDashboard() {
       /* Rules Table */
       <div className="bg-white border rounded-lg overflow-hidden">
         {/* Table Header */}
-        <div className="grid grid-cols-[50px_1fr_1fr_1fr_120px_100px_130px_130px] gap-4 px-4 py-3 bg-gray-50 border-b text-xs font-medium text-gray-500 uppercase tracking-wider">
+        <div className="grid grid-cols-[50px_1fr_1fr_1fr_120px_100px_160px] gap-4 px-4 py-3 bg-gray-50 border-b text-xs font-medium text-gray-500 uppercase tracking-wider">
           <div>Prior.</div>
           <div>Initiator</div>
           <div>From</div>
@@ -459,7 +486,6 @@ export function PolicyDashboard() {
           <div>Amount</div>
           <div>Assets</div>
           <div>Action</div>
-          <div>Signer</div>
         </div>
 
         {/* Table Body */}
@@ -493,7 +519,7 @@ export function PolicyDashboard() {
                 onDragLeave={handleDragLeave}
                 onDrop={(e) => handleDrop(e, index)}
                 onDragEnd={handleDragEnd}
-                className={`grid grid-cols-[50px_1fr_1fr_1fr_120px_100px_130px_130px] gap-4 px-4 py-3 border-b last:border-b-0 items-center text-sm hover:bg-gray-50 group cursor-move transition-all ${
+                className={`grid grid-cols-[50px_1fr_1fr_1fr_120px_100px_160px] gap-4 px-4 py-3 border-b last:border-b-0 items-center text-sm hover:bg-gray-50 group cursor-move transition-all ${
                   dragOverIndex === index ? 'border-t-2 border-t-blue-500 bg-blue-50' : ''
                 } ${draggedIndex === index ? 'opacity-50' : ''}`}
               >
@@ -502,13 +528,12 @@ export function PolicyDashboard() {
                   <span className="text-gray-600">{index + 1}</span>
                 </div>
                 <div className="text-gray-900">{getConditionDisplay(rule, 'initiator')}</div>
-                <div className="text-gray-600">{currentVault.name}</div>
+                <div className="text-gray-600">{getConditionDisplay(rule, 'sourceWallet') || 'Any'}</div>
                 <div className="text-gray-600">{getConditionDisplay(rule, 'destination') || 'Any'}</div>
                 <div className="text-gray-600">{getConditionDisplay(rule, 'amount')}</div>
                 <div className="text-gray-600">{getConditionDisplay(rule, 'asset')}</div>
-                <div>{getActionDisplay(rule)}</div>
                 <div className="flex items-center justify-between">
-                  <span className="text-gray-600 text-xs">{getSignerDisplay(rule)}</span>
+                  {getActionDisplay(rule)}
                   <div className="opacity-0 group-hover:opacity-100 flex items-center gap-1">
                     <button 
                       className="p-1 hover:bg-gray-200 rounded"

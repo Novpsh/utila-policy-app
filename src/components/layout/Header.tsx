@@ -1,5 +1,4 @@
 import { useApp } from '@/context/AppContext'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { LayoutDashboard, FileText, ArrowLeftRight, Vault, User, Settings } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { cn } from '@/lib/utils'
@@ -11,8 +10,8 @@ export function Header() {
 
   const navItems = [
     { path: '/dashboard', label: 'Dashboard', icon: LayoutDashboard },
-    { path: '/', label: 'Policy Rules', icon: FileText },
     { path: '/transfers', label: 'Transfers', icon: ArrowLeftRight, badge: pendingCount },
+    { path: '/', label: 'Policy Rules', icon: FileText },
     { path: '/settings', label: 'Settings', icon: Settings },
   ]
 
@@ -37,7 +36,7 @@ export function Header() {
                 className={cn(
                   "flex items-center gap-2 px-4 py-2 rounded-md text-sm font-medium transition-colors",
                   location.pathname === item.path
-                    ? "bg-[#1a56db] text-white"
+                    ? "bg-[#FF6B35] text-white"
                     : "text-[#4b5563] hover:bg-gray-100"
                 )}
               >
@@ -57,41 +56,39 @@ export function Header() {
             {/* Vault Switcher */}
             <div className="flex items-center gap-2">
               <Vault className="w-4 h-4 text-muted-foreground" />
-              <Select value={currentVault.id} onValueChange={(id) => {
-                const vault = allVaults.find(v => v.id === id)
-                if (vault) setCurrentVault(vault)
-              }}>
-                <SelectTrigger className="w-[140px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {allVaults.map(vault => (
-                    <SelectItem key={vault.id} value={vault.id}>
-                      {vault.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <select 
+                value={currentVault.id} 
+                onChange={(e) => {
+                  const vault = allVaults.find(v => v.id === e.target.value)
+                  if (vault) setCurrentVault(vault)
+                }}
+                className="w-[140px] h-9 px-3 py-2 text-sm rounded-md border border-input bg-transparent shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+              >
+                {allVaults.map(vault => (
+                  <option key={vault.id} value={vault.id}>
+                    {vault.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* User Switcher */}
             <div className="flex items-center gap-2">
               <User className="w-4 h-4 text-muted-foreground" />
-              <Select value={currentUser.id} onValueChange={(id) => {
-                const user = allUsers.find(u => u.id === id)
-                if (user) setCurrentUser(user)
-              }}>
-                <SelectTrigger className="w-[150px]">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {allUsers.map(user => (
-                    <SelectItem key={user.id} value={user.id}>
-                      {user.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <select 
+                value={currentUser.id} 
+                onChange={(e) => {
+                  const user = allUsers.find(u => u.id === e.target.value)
+                  if (user) setCurrentUser(user)
+                }}
+                className="w-[160px] h-9 px-3 py-2 text-sm rounded-md border border-input bg-transparent shadow-sm focus:outline-none focus:ring-1 focus:ring-ring"
+              >
+                {allUsers.map(user => (
+                  <option key={user.id} value={user.id}>
+                    {user.name}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
         </div>

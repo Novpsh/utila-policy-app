@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { useApp } from '@/context/AppContext'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -10,13 +10,26 @@ import { evaluateTransfer } from '@/utils/policyEngine'
 import type { AssetType, DestinationType, TransferStatus } from '@/types'
 
 export function Transfers() {
-  const { currentVault, currentUser, transfers, getUserById, getVaultById, allVaults, createTransfer, getPendingTransfers, approveTransfer, policies, externalAddresses } = useApp()
+  const { currentVault, currentUser, transfers, getUserById, getVaultById, allVaults, createTransfer, getPendingTransfers, approveTransfer, policies, externalAddresses, allUserGroups } = useApp()
   const [showNewTransfer, setShowNewTransfer] = useState(false)
   const [activeTab, setActiveTab] = useState<'history' | 'audit'>('history')
   const [auditFilter, setAuditFilter] = useState<'all' | 'auto-approved' | 'auto-denied' | 'pending' | 'approved' | 'rejected'>('all')
+  const [expandedTransferId, setExpandedTransferId] = useState<string | null>(null)
 
-  // Filter transfers for current vault
-  const vaultTransfers = transfers.filter(t => t.sourceVaultId === currentVault.id)
+  // Scroll to expanded transfer when switching to audit tab
+  useEffect(() => {
+    if (expandedTransferId && activeTab === 'audit') {
+      setTimeout(() => {
+        const element = document.getElementById(`transfer-${expandedTransferId}`)
+        element?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }, 100)
+    }
+  }, [expandedTransferId, activeTab])
+
+  // Filter transfers for current vault and sort by date (newest first)
+  const vaultTransfers = transfers
+    .filter(t => t.sourceVaultId === currentVault.id)
+    .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime())
   const pendingTransfers = getPendingTransfers()
   
   // Filter transfers by status for the Transaction Audit tab
@@ -45,18 +58,33 @@ export function Transfers() {
 
   // Approval helpers
   const canApprove = (transfer: typeof pendingTransfers[0]) => {
+    // Can't approve own transfer
     if (transfer.initiatorId === currentUser.id) return false
+    // Can't approve if already approved
     if (transfer.approvals.some(a => a.userId === currentUser.id)) return false
+    
+    // Check if user is in the approver group for the matched rule
+    if (transfer.matchedRuleId) {
+      for (const policy of policies) {
+        const rule = policy.rules.find(r => r.id === transfer.matchedRuleId)
+        if (rule && rule.approverGroupId) {
+          const group = allUserGroups.find(g => g.id === rule.approverGroupId)
+          if (group && !group.memberIds.includes(currentUser.id)) {
+            return false // User not in approver group
+          }
+        }
+      }
+    }
     return true
   }
 
   const getRuleName = (ruleId: string | undefined) => {
-    if (!ruleId) return 'Unknown Rule'
+    if (!ruleId) return 'No rule matched'
     for (const policy of policies) {
       const rule = policy.rules.find(r => r.id === ruleId)
       if (rule) return rule.name
     }
-    return 'Unknown Rule'
+    return 'No rule matched'
   }
 
   const formatAmountUSD = (amount: number) => {
@@ -110,14 +138,27 @@ export function Transfers() {
   }
 
   // New Transfer form state
-  const [asset, setAsset] = useState<AssetType>('BTC')
+  const [sourceWalletId, setSourceWalletId] = useState('')
   const [amount, setAmount] = useState('')
   const [destinationId, setDestinationId] = useState('') // vault ID or external address ID
 
   const otherVaults = allVaults.filter(v => v.id !== currentVault.id)
   
-  // Determine destination type from selection
-  const isInternalDestination = otherVaults.some(v => v.id === destinationId)
+  // Asset is now selected separately (wallets are generic)
+  const [asset, setAsset] = useState<AssetType>('BTC')
+  
+  // Get selected wallet for display
+  const selectedWallet = currentVault.wallets.find(w => w.id === sourceWalletId)
+  
+  // Determine destination type from selection (now using wallet IDs for internal)
+  const findInternalWallet = () => {
+    for (const vault of otherVaults) {
+      const wallet = vault.wallets.find(w => w.id === destinationId)
+      if (wallet) return { vault, wallet }
+    }
+    return null
+  }
+  const internalDestination = findInternalWallet()
   const selectedExternalAddr = externalAddresses.find(a => a.id === destinationId)
 
   const handleCreateTransfer = () => {
@@ -129,9 +170,10 @@ export function Transfers() {
     let destinationVaultId: string | undefined
     let destinationAddress: string | undefined
     
-    if (isInternalDestination) {
+    if (internalDestination) {
       destinationType = 'internal'
-      destinationVaultId = destinationId
+      destinationVaultId = internalDestination.vault.id
+      destinationAddress = internalDestination.wallet.address
     } else if (selectedExternalAddr) {
       destinationType = 'external'
       destinationAddress = selectedExternalAddr.address
@@ -140,6 +182,7 @@ export function Transfers() {
     // Build transfer object for evaluation
     const transferData = {
       sourceVaultId: currentVault.id,
+      sourceWalletId,
       destinationType,
       destinationVaultId,
       destinationAddress,
@@ -171,15 +214,16 @@ export function Transfers() {
 
     // Reset form
     setShowNewTransfer(false)
+    setSourceWalletId('')
     setAmount('')
     setDestinationId('')
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pt-2">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex items-center gap-4">
+        <div className="flex-1">
           <h1 className="text-2xl font-bold text-[#1a2b4b]">Transfers</h1>
           <p className="text-gray-500">
             View transfer history for {currentVault.name}
@@ -187,7 +231,7 @@ export function Transfers() {
         </div>
         <button
           onClick={() => setShowNewTransfer(true)}
-          className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors"
+          className="flex items-center gap-2 bg-blue-600 text-white px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors shrink-0"
         >
           <Plus className="w-4 h-4" />
           New Transfer
@@ -227,8 +271,9 @@ export function Transfers() {
       {activeTab === 'history' ? (
         <div className="bg-white border rounded-lg overflow-hidden">
           {/* Table Header */}
-        <div className="grid grid-cols-[1fr_120px_120px_120px_100px_100px] gap-4 px-4 py-3 bg-gray-50 border-b text-xs font-medium text-gray-500 uppercase tracking-wider">
-          <div>Transfer</div>
+        <div className="grid grid-cols-[1fr_140px_100px_80px_140px_100px_90px] gap-4 px-4 py-3 bg-gray-50 border-b text-xs font-medium text-gray-500 uppercase tracking-wider">
+          <div>Initiator</div>
+          <div>From</div>
           <div>Amount</div>
           <div>Asset</div>
           <div>Destination</div>
@@ -250,22 +295,27 @@ export function Transfers() {
             {vaultTransfers.map((transfer) => {
               const initiator = getUserById(transfer.initiatorId)
               const destVault = transfer.destinationVaultId ? getVaultById(transfer.destinationVaultId) : null
+              const sourceVault = getVaultById(transfer.sourceVaultId)
+              const sourceWallet = sourceVault?.wallets.find(w => w.id === transfer.sourceWalletId)
+              const extAddr = externalAddresses.find(e => e.address === transfer.destinationAddress)
               
               return (
                 <div 
                   key={transfer.id}
-                  className="grid grid-cols-[1fr_120px_120px_120px_100px_100px] gap-4 px-4 py-4 border-b last:border-b-0 items-center text-sm hover:bg-gray-50"
+                  onClick={() => {
+                    setActiveTab('audit')
+                    setExpandedTransferId(transfer.id)
+                  }}
+                  className="grid grid-cols-[1fr_140px_100px_80px_140px_100px_90px] gap-4 px-4 py-4 border-b last:border-b-0 items-center text-sm hover:bg-gray-50 cursor-pointer"
                 >
                   <div className="flex items-center gap-3">
                     {getStatusIcon(transfer.status)}
-                    <div>
-                      <div className="font-medium text-gray-900">
-                        {initiator?.name || 'Unknown'}
-                      </div>
-                      <div className="text-xs text-gray-500">
-                        {transfer.destinationType === 'internal' ? 'Internal transfer' : 'External transfer'}
-                      </div>
+                    <div className="font-medium text-gray-900">
+                      {initiator?.name || 'Unknown'}
                     </div>
+                  </div>
+                  <div className="text-gray-600 truncate">
+                    {sourceWallet?.label || sourceVault?.name || 'Unknown'}
                   </div>
                   <div className="font-medium text-gray-900">
                     {formatAmount(transfer.amount)}
@@ -273,8 +323,16 @@ export function Transfers() {
                   <div className="text-gray-600">
                     {transfer.asset}
                   </div>
-                  <div className="text-gray-600 truncate">
-                    {destVault?.name || transfer.destinationAddress || 'External'}
+                  <div className="text-gray-600">
+                    <div className="truncate">
+                      {transfer.destinationType === 'internal' 
+                        ? destVault?.name || 'Internal'
+                        : extAddr?.label || transfer.destinationAddress?.slice(0, 12) + '...'
+                      }
+                    </div>
+                    <div className="text-xs text-gray-400">
+                      {transfer.destinationType === 'internal' ? 'Internal' : 'External'}
+                    </div>
                   </div>
                   <div>
                     {getStatusBadge(transfer.status)}
@@ -404,6 +462,7 @@ export function Transfers() {
             filteredAudit.map((transfer) => {
               const initiator = getUserById(transfer.initiatorId)
               const sourceVault = getVaultById(transfer.sourceVaultId)
+              const sourceWallet = sourceVault?.wallets.find(w => w.id === transfer.sourceWalletId)
               const destVault = transfer.destinationVaultId ? getVaultById(transfer.destinationVaultId) : null
               const asset = assetInfo[transfer.asset]
               const approvedCount = transfer.approvals.filter((a: { decision: string }) => a.decision === 'approved').length
@@ -431,8 +490,14 @@ export function Transfers() {
               const statusStyle = getStatusStyle()
               const StatusIcon = statusStyle.icon
 
+              const isExpanded = expandedTransferId === transfer.id
+              
               return (
-                <Card key={transfer.id}>
+                <Card 
+                  key={transfer.id} 
+                  id={`transfer-${transfer.id}`}
+                  className={isExpanded ? 'ring-2 ring-blue-500 ring-offset-2' : ''}
+                >
                   <CardHeader className="pb-3">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3">
@@ -458,16 +523,24 @@ export function Transfers() {
                     <div className="grid grid-cols-2 gap-4 text-sm">
                       <div>
                         <span className="text-gray-500">From:</span>
-                        <p className="font-medium">{sourceVault?.name || 'Unknown Vault'}</p>
+                        <p className="font-medium">
+                          {sourceWallet ? (
+                            <span className="font-mono text-sm">{sourceWallet.address}</span>
+                          ) : (
+                            sourceVault?.name || 'Unknown'
+                          )}
+                        </p>
+                        {sourceWallet && <p className="text-xs text-gray-400">{sourceVault?.name} / {sourceWallet.label}</p>}
                       </div>
                       <div>
                         <span className="text-gray-500">To:</span>
-                        <div className="font-medium flex items-center gap-2">
-                          {destVault?.name || transfer.destinationAddress || 'External Address'}
-                          {transfer.destinationType === 'external' && (
-                            <Badge variant="outline" className="text-xs">External</Badge>
-                          )}
+                        <div className="font-medium">
+                          <span className="font-mono text-sm">{transfer.destinationAddress || destVault?.name || 'Unknown'}</span>
+                          <Badge variant="outline" className="text-xs ml-2">
+                            {transfer.destinationType === 'external' ? 'External' : 'Internal'}
+                          </Badge>
                         </div>
+                        {destVault && <p className="text-xs text-gray-400">{destVault.name}</p>}
                       </div>
                       <div>
                         <span className="text-gray-500">Matched Rule:</span>
@@ -549,9 +622,13 @@ export function Transfers() {
                           <div className="text-sm text-gray-500">
                             You cannot approve your own transfer
                           </div>
-                        ) : (
+                        ) : canApprove(transfer) ? (
                           <div className="text-sm text-gray-500">
                             Your decision is required
+                          </div>
+                        ) : (
+                          <div className="text-sm text-gray-500">
+                            Your decision is not required
                           </div>
                         )}
                         
@@ -605,27 +682,42 @@ export function Transfers() {
                 <span className="text-white font-medium">{currentUser.name}</span>
               </div>
 
-              {/* Source Wallet & Asset */}
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label className="text-sm font-medium text-white mb-2 block">Source Wallet</label>
-                  <div className="bg-[#334155] rounded-lg px-4 py-3 text-gray-400">
-                    {currentVault.name}
+              {/* Source Wallet */}
+              <div>
+                <label className="text-sm font-medium text-white mb-2 block">Source Wallet</label>
+                <Select value={sourceWalletId} onValueChange={setSourceWalletId}>
+                  <SelectTrigger className="w-full bg-[#475569] border-0 text-white">
+                    <SelectValue placeholder="Select source wallet" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[#475569] border-gray-600">
+                    <div className="px-2 py-1.5 text-xs text-gray-400 font-medium">{currentVault.name} Wallets</div>
+                    {currentVault.wallets.map(wallet => (
+                      <SelectItem key={wallet.id} value={wallet.id} className="text-white hover:bg-[#334155]">
+                        {wallet.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {selectedWallet && (
+                  <div className="mt-2 text-xs text-gray-400">
+                    Address: {selectedWallet.address.slice(0, 10)}...{selectedWallet.address.slice(-8)}
                   </div>
-                </div>
-                <div>
-                  <label className="text-sm font-medium text-white mb-2 block">Asset</label>
-                  <Select value={asset} onValueChange={(v) => setAsset(v as AssetType)}>
-                    <SelectTrigger className="w-full bg-[#475569] border-0 text-white">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-[#475569] border-gray-600">
-                      <SelectItem value="BTC" className="text-white hover:bg-[#334155]">BTC</SelectItem>
-                      <SelectItem value="ETH" className="text-white hover:bg-[#334155]">ETH</SelectItem>
-                      <SelectItem value="USDC" className="text-white hover:bg-[#334155]">USDC</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
+                )}
+              </div>
+
+              {/* Asset */}
+              <div>
+                <label className="text-sm font-medium text-white mb-2 block">Asset</label>
+                <Select value={asset} onValueChange={(v) => setAsset(v as AssetType)}>
+                  <SelectTrigger className="w-full bg-[#475569] border-0 text-white">
+                    <SelectValue placeholder="Select asset" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[#475569] border-gray-600">
+                    <SelectItem value="BTC" className="text-white hover:bg-[#334155]">Bitcoin (BTC)</SelectItem>
+                    <SelectItem value="ETH" className="text-white hover:bg-[#334155]">Ethereum (ETH)</SelectItem>
+                    <SelectItem value="USDC" className="text-white hover:bg-[#334155]">USD Coin (USDC)</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>
 
               {/* Amount */}
@@ -642,17 +734,22 @@ export function Transfers() {
 
               {/* Destination */}
               <div>
-                <label className="text-sm font-medium text-white mb-2 block">Destination</label>
+                <label className="text-sm font-medium text-white mb-2 block">Destination Address</label>
                 <Select value={destinationId} onValueChange={setDestinationId}>
                   <SelectTrigger className="w-full bg-[#475569] border-0 text-white">
-                    <SelectValue placeholder="Select destination" />
+                    <SelectValue placeholder="Select destination address" />
                   </SelectTrigger>
-                  <SelectContent className="bg-[#475569] border-gray-600">
-                    <div className="px-2 py-1.5 text-xs text-gray-400 font-medium">Internal Wallets</div>
+                  <SelectContent className="bg-[#475569] border-gray-600 max-h-[300px]">
+                    <div className="px-2 py-1.5 text-xs text-gray-400 font-medium">Internal Addresses</div>
                     {otherVaults.map(vault => (
-                      <SelectItem key={vault.id} value={vault.id} className="text-white hover:bg-[#334155]">
-                        🏦 {vault.name}
-                      </SelectItem>
+                      <div key={vault.id}>
+                        <div className="px-2 py-1 text-xs text-gray-500">{vault.name}</div>
+                        {vault.wallets.map(wallet => (
+                          <SelectItem key={wallet.id} value={wallet.id} className="text-white hover:bg-[#334155]">
+                            🏦 {wallet.label} <span className="text-gray-400 text-xs ml-1">({wallet.address.slice(0, 6)}...)</span>
+                          </SelectItem>
+                        ))}
+                      </div>
                     ))}
                     <div className="px-2 py-1.5 text-xs text-gray-400 font-medium border-t border-gray-600 mt-1 pt-1">External Addresses (Whitelisted)</div>
                     {externalAddresses.length === 0 ? (
@@ -660,7 +757,7 @@ export function Transfers() {
                     ) : (
                       externalAddresses.map(addr => (
                         <SelectItem key={addr.id} value={addr.id} className="text-white hover:bg-[#334155]">
-                          🌐 {addr.label}
+                          🌐 {addr.label} <span className="text-gray-400 text-xs ml-1">({addr.address.slice(0, 6)}...)</span>
                         </SelectItem>
                       ))
                     )}
@@ -678,7 +775,7 @@ export function Transfers() {
                 </button>
                 <button
                   onClick={handleCreateTransfer}
-                  disabled={!amount || Number(amount) <= 0 || !destinationId}
+                  disabled={!sourceWalletId || !amount || Number(amount) <= 0 || !destinationId}
                   className="px-6 py-2 rounded-lg bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
                 >
                   Initiate Transfer

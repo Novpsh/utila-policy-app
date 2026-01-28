@@ -24,6 +24,13 @@ export type DestinationType = 'internal' | 'external'
 
 export type AssetType = 'BTC' | 'ETH' | 'USDC'
 
+// Wallet represents a generic address within a vault (not asset-specific)
+export interface Wallet {
+  id: string
+  label: string        // Human-readable name: "Wallet 1", "Wallet 2"
+  address: string      // Blockchain address
+}
+
 export interface User {
   id: string
   name: string
@@ -41,7 +48,7 @@ export interface Vault {
   id: string
   name: string
   description?: string
-  balance: Record<AssetType, number>
+  wallets: Wallet[]    // Source wallets within this vault
 }
 
 // External address whitelist entry (global, shared across all vaults)
@@ -102,6 +109,7 @@ export interface Transfer {
   id: string
   initiatorId: string
   sourceVaultId: string
+  sourceWalletId: string   // Specific wallet within the vault
   destinationVaultId?: string
   destinationAddress?: string
   destinationType: DestinationType

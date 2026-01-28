@@ -22,25 +22,36 @@ export const userGroups: UserGroup[] = [
   },
 ]
 
-// Vaults (each has its own policies)
+// Vaults (each has its own policies and source wallets)
 export const vaults: Vault[] = [
   { 
     id: 'vault-treasury', 
     name: 'Treasury', 
     description: 'Main treasury vault for large holdings',
-    balance: { BTC: 150, ETH: 2500, USDC: 10000000 }
+    wallets: [
+      { id: 'w-treasury-1', label: 'Wallet 1', address: 'bc1qxy2kgdygjrsqtzq2n0yrf2493p83kkfjhx0wlh' },
+      { id: 'w-treasury-2', label: 'Wallet 2', address: '0x742d35Cc6634C0532925a3b844Bc454e4438f44e' },
+      { id: 'w-treasury-3', label: 'Wallet 3', address: '0x8894E0a0c962CB723c1976a4421c95949bE2D4E3' },
+    ]
   },
   { 
     id: 'vault-operations', 
     name: 'Operations', 
     description: 'Day-to-day operational funds',
-    balance: { BTC: 10, ETH: 200, USDC: 500000 }
+    wallets: [
+      { id: 'w-ops-1', label: 'Wallet 1', address: '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed' },
+      { id: 'w-ops-2', label: 'Wallet 2', address: '0xBc4781Ae6712F9E234d2a9bF2fAEf45dF819E21' },
+    ]
   },
   { 
     id: 'vault-cold', 
     name: 'Cold Storage', 
     description: 'Long-term cold storage vault',
-    balance: { BTC: 500, ETH: 5000, USDC: 25000000 }
+    wallets: [
+      { id: 'w-cold-1', label: 'Wallet 1', address: 'bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq' },
+      { id: 'w-cold-2', label: 'Wallet 2', address: '0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984' },
+      { id: 'w-cold-3', label: 'Wallet 3', address: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48' },
+    ]
   },
 ]
 
@@ -155,7 +166,7 @@ export const initialPolicies: Policy[] = [
     id: 'policy-operations-1',
     vaultId: 'vault-operations',
     name: 'Operations Policy',
-    description: 'Simplified rules for operations vault',
+    description: 'Restricted rules - external transfers not explicitly allowed will be denied',
     isActive: true,
     createdBy: 'user-2',
     createdAt: new Date('2024-02-01'),
@@ -163,25 +174,23 @@ export const initialPolicies: Policy[] = [
     rules: [
       {
         id: 'rule-ops-1',
-        name: 'Small transfers auto-allowed',
+        name: 'Block Ishai Shoham',
         priority: 1,
         isActive: true,
         conditions: [
-          { id: 'cond-ops-1', parameter: 'amount', operator: 'lessThanOrEqual', value: 10000 }
+          { id: 'cond-ops-1', parameter: 'initiator', operator: 'equals', value: 'user-3' }
         ],
-        action: 'allow'
+        action: 'deny'
       },
       {
         id: 'rule-ops-2',
-        name: 'Larger transfers need approval',
+        name: 'Internal transfers auto-allowed',
         priority: 2,
         isActive: true,
         conditions: [
-          { id: 'cond-ops-2', parameter: 'amount', operator: 'greaterThan', value: 10000 }
+          { id: 'cond-ops-2', parameter: 'destination', operator: 'equals', value: 'any-internal' }
         ],
-        action: 'escalate',
-        approverIds: ['user-1', 'user-2'],
-        approvalThreshold: 1
+        action: 'allow'
       }
     ]
   }
